@@ -32,6 +32,7 @@ BROWSER_SUITES = (
     'mosaic-phone-text-selection.py',
     'mosaic-keyboard-caret.py',
     'checklist-browser.py',
+    'checklist-clipboard-browser.py',
     'markdown-field-browser.py',
     'markdown-editors-browser.py',
     'next-editor-smoke.py',

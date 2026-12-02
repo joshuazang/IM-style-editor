@@ -3,6 +3,103 @@ const imRichField=(()=>{
   const {schema}=imMarkdown,{EditorView,Decoration,DecorationSet}=imRichDeps.view,{EditorState,Selection,TextSelection}=imRichDeps.state;
   const C=imRichDeps.commands,K=imMarkdownCommands;let live=0;
   function plainDoc(text){const content=[];text.split(/\r\n?|\n/).forEach((part,i)=>{if(i)content.push(schema.nodes.hard_break.create());if(part)content.push(schema.text(part));});return schema.nodes.doc.create(null,schema.nodes.paragraph.create(null,content));}
+  function moveTask(view,positions,item,target,after){
+    if(!target||item===target||item.parentElement!==target.parentElement)return;
+    const state=view.state,from=positions.get(item)?.(),to=positions.get(target)?.();
+    if(typeof from!=='number'||typeof to!=='number')return;
+    const origin=state.doc.resolve(from),destination=state.doc.resolve(to);
+    if(!origin.sameParent(destination))return;
+    const task=origin.nodeAfter,sibling=destination.nodeAfter;
+    if(task?.type!==schema.nodes.list_item||task.attrs.checked===null||sibling?.type!==schema.nodes.list_item)return;
+    const end=from+task.nodeSize,boundary=to+(after?sibling.nodeSize:0);
+    if(boundary===from||boundary===end)return;
+    const tr=state.tr.delete(from,end),position=tr.mapping.map(boundary);
+    tr.insert(position,task);
+    const {selection}=state;
+    if(selection instanceof TextSelection&&selection.from>from&&selection.to<end){
+      tr.setSelection(TextSelection.create(tr.doc,position+selection.anchor-from,position+selection.head-from));
+      tr.setStoredMarks(state.storedMarks);
+    }
+    view.dispatch(imRichDeps.history.closeHistory(tr));
+    return position;
+  }
+  function taskGrip(root,getView,positions,editingContext){
+    const document=root.ownerDocument;
+    let drag=null;
+    function cancel(invalidatedItem){
+      if(!drag||(invalidatedItem&&invalidatedItem!==drag.item&&invalidatedItem!==drag.target))return;
+      const {id,target,handle,item}=drag;
+      drag=null;
+      delete item.dataset.taskDragging;
+      if(target)delete target.dataset.taskDrop;
+      document.removeEventListener('keydown',escape,true);
+      if(handle.hasPointerCapture(id))handle.releasePointerCapture(id);
+    }
+    function escape(event){
+      if(event.key!=='Escape')return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancel();
+    }
+    function aim(event){
+      const {item}=drag;
+      const list=item.parentElement;
+      let target=document.elementFromPoint(event.clientX,event.clientY)?.closest('li');
+      while(target&&target.parentElement!==list)target=target.parentElement?.closest('li');
+      if(target===item)target=null;
+      if(drag.target!==target&&drag.target)delete drag.target.dataset.taskDrop;
+      drag.target=target;
+      if(!target)return;
+      const bounds=target.getBoundingClientRect();
+      drag.after=event.clientY>=bounds.top+bounds.height/2;
+      const side=drag.after?'after':'before';
+      if(target.dataset.taskDrop!==side)target.dataset.taskDrop=side;
+    }
+    const current=()=>editingContext()===drag.context&&getView().state.doc===drag.doc;
+    root.addEventListener('pointerdown',event=>{
+      const handle=event.target.closest('.im-task-grip');
+      if(!handle)return;
+      const context=editingContext();
+      if(context===null||event.pointerType==='touch'||event.button!==0||!event.isPrimary)return;
+      event.preventDefault();
+      cancel();
+      drag={handle,item:handle.parentElement,id:event.pointerId,x:event.clientX,y:event.clientY,context,
+        doc:getView().state.doc,active:false,target:null};
+      handle.setPointerCapture(event.pointerId);
+    });
+    root.addEventListener('pointermove',event=>{
+      if(drag?.id!==event.pointerId)return;
+      if(!current()){cancel();return;}
+      if(!drag.active){
+        if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
+        drag.active=true;
+        drag.item.dataset.taskDragging='';
+        document.addEventListener('keydown',escape,true);
+      }
+      aim(event);
+    });
+    root.addEventListener('pointerup',event=>{
+      if(drag?.id!==event.pointerId)return;
+      const drop=drag.active&&current();
+      if(drop)aim(event);
+      const {item,target,after}=drag;
+      cancel();
+      if(drop)moveTask(getView(),positions,item,target,after);
+    });
+    const lost=event=>{if(drag?.id===event.pointerId)cancel();};
+    root.addEventListener('pointercancel',lost);
+    root.addEventListener('lostpointercapture',lost);
+    root.addEventListener('keydown',event=>{
+      const handle=event.target.closest('.im-task-grip');
+      if(!handle||editingContext()===null||!['ArrowUp','ArrowDown'].includes(event.key))return;
+      event.preventDefault();
+      event.stopPropagation();
+      const after=event.key==='ArrowDown',item=handle.parentElement,view=getView();
+      const position=moveTask(view,positions,item,after?item.nextElementSibling:item.previousElementSibling,after);
+      if(position!==undefined)view.nodeDOM(position)?.querySelector(':scope>.im-task-grip')?.focus({preventScroll:true});
+    });
+    return cancel;
+  }
   function composerWrapping(){
     const cjk=/[\p{Script=Han}\u3000-\u303f\uff01-\uff65]/u;
     let previousDoc, decorations;
@@ -24,6 +121,8 @@ const imRichField=(()=>{
     const dom=document.createElement('div'),wrapper=document.createElement('div'),main=document.createElement('div'),toolbar=document.createElement('div');
     wrapper.className='im-rich-field';main.className='im-rich-main';toolbar.className='im-format-toolbar';toolbar.hidden=true;toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','Text formatting');
     let config={...options},source=String(options.value??'').replace(/\r\n?/g,'\n'),plain=!!options.plain,context=options.context??'',readOnly=!!options.readOnly,disabled=!!options.disabled,destroyed=false,ime=false,lastIME=0,view,focusRunning=false;
+    const listPositions=new WeakMap();
+    const cancelDrag=taskGrip(dom,()=>view,listPositions,()=>disabled||readOnly||plain?null:context);
     let preferSelectionExtent=false;
     let revealedSpoiler=null;
     const spoilerReveals=options.spoilerReveals, persistentSpoilers=new Set();
@@ -122,7 +221,7 @@ const imRichField=(()=>{
       if(plain){toolbar.hidden=true;toggle.setAttribute('aria-expanded','false');}
       floating?.update();
     }
-    function editableChanged(){view.setProps({editable:()=>!disabled&&!readOnly,attributes:attrs});for(const b of dom.querySelectorAll('.im-md-check'))b.disabled=disabled||readOnly;refresh();}
+    function editableChanged(){view.setProps({editable:()=>!disabled&&!readOnly,attributes:attrs});for(const b of dom.querySelectorAll('.im-md-check,.im-task-grip'))b.disabled=disabled||readOnly;refresh();}
     function enter(event){
       if(event.isComposing||event.keyCode===229||ime||view.composing){lastIME=performance.now();return false;}
       if(event.key!=='Enter')return false;
@@ -194,6 +293,14 @@ const imRichField=(()=>{
     const parseValue=value=>plain?plainDoc(value):imMarkdown.parse(value);
     function newState(doc,selection){return EditorState.create({schema,doc,selection,plugins:[history.history({depth:100}),...(!plain?[typingRules()]:[]),imRichDeps.keymap.keymap(shortcuts),imRichDeps.keymap.keymap(baseKeys),...(!plain?[imRichDeps.tables.tableEditing(),imMarkdownTables.plugin()]:[])]});}
     function attrs(){return {id:config.id||'',class:(config.className||'')+' im-rich-input',role:'textbox','aria-label':config.label||'Text','aria-multiline':'true','aria-readonly':String(readOnly),'aria-disabled':String(disabled),tabindex:disabled?'-1':'0',...imWritingTextAttributes,enterkeyhint:config.capture?'send':'enter','data-placeholder':config.placeholder||''};}
+    function copySelection(v,event){
+      const cut=event.type==='cut';
+      if(plain||!event.clipboardData||event.defaultPrevented||(cut&&(readOnly||disabled)))return false;
+      const {doc,selection:{from,to}}=v.state;
+      if(!imMarkdown.copyTaskText(event,imMarkdown.taskClipboardText(doc,from,to)))return false;
+      if(cut)v.dispatch(v.state.tr.deleteSelection().scrollIntoView().setMeta('uiEvent','cut'));
+      return true;
+    }
     view=new EditorView({mount:dom},{state:newState(options.doc??parseValue(source)),attributes:attrs,editable:()=>!disabled&&!readOnly,
       decorations:options.capture?composerWrapping():undefined,
       preferSelectionExtent:()=>preferSelectionExtent,
@@ -221,6 +328,7 @@ const imRichField=(()=>{
         const doc=imMarkdown.parse(text),whole=v.state.selection.from<=TextSelection.atStart(v.state.doc).from&&v.state.selection.to>=TextSelection.atEnd(v.state.doc).to,tr=whole?v.state.tr.replaceWith(0,v.state.doc.content.size,doc.content):v.state.tr.replaceSelection(new imRichDeps.model.Slice(doc.content,0,0));if(whole)tr.setSelection(TextSelection.atEnd(tr.doc));if(tr.doc.eq(doc))tr.setMeta('im-paste-source',text.replace(/\r\n?/g,'\n'));v.dispatch(tr.scrollIntoView());return true;
       },
       handleDOMEvents:{
+        copy:copySelection,cut:copySelection,
         keydown:(v,event)=>{if(event.key==='Enter'){enterKeyActive=true;enterKeyHandled=false;enterModifiers={key:'Enter',shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey,repeat:event.repeat};}else{enterKeyActive=false;enterKeyHandled=false;}return false;},
         keyup:(v,event)=>{if(event.key==='Enter'){enterKeyActive=false;enterKeyHandled=false;}return false;},
         blur:()=>{revealSpoiler();enterKeyActive=false;enterKeyHandled=false;if(config.capture&&typeof imFlushDraftSaves==='function')imFlushDraftSaves();return false;},
@@ -244,7 +352,8 @@ const imRichField=(()=>{
         return {dom:span,contentDOM:span,ignoreMutation:event=>event.type==='attributes'&&event.target===span};
       }},
       nodeViews:{table:initial=>{const dom=document.createElement('div'),table=document.createElement('table'),contentDOM=document.createElement('tbody');dom.className='im-md-table-wrap';table.append(contentDOM);dom.append(table);const update=node=>{if(node.type!==schema.nodes.table)return false;const width=Math.max(280,node.firstChild.childCount*140)+'px';if(table.style.minWidth!==width)table.style.minWidth=width;return true;};update(initial);return {dom,contentDOM,update,ignoreMutation:m=>m.type==='attributes'&&m.target===table};},list_item:(initial,v,getPos)=>{
-        let node=initial,check=null,touch=null,lastTouchCheck=-Infinity;const li=document.createElement('li'),contentDOM=document.createElement('div');contentDOM.className='im-md-item';
+        let node=initial,check=null,grip=null,touch=null,lastTouchCheck=-Infinity;const li=document.createElement('li'),contentDOM=document.createElement('div');contentDOM.className='im-md-item';
+        listPositions.set(li,getPos);
         const toggleCheck=focus=>{const pos=getPos();if(!disabled&&!readOnly&&typeof pos==='number'){const focused=v.hasFocus();v.dispatch(v.state.tr.setNodeMarkup(pos,null,{checked:!node.attrs.checked}));if(focus&&(focused||config.focusOnCheck!==false))v.focus();}};
         const click=event=>{
           event.preventDefault();event.stopPropagation();
@@ -264,12 +373,24 @@ const imRichField=(()=>{
         const update=next=>{
           if(next.type!==schema.nodes.list_item)return false;node=next;
           const task=node.attrs.checked!==null;li.toggleAttribute('data-task',task);
-          if(!task){delete li.dataset.checked;check?.remove();check=null;return true;}
+          if(!task){
+            delete li.dataset.checked;cancelDrag(li);check?.remove();grip?.remove();check=grip=null;
+            return true;
+          }
           if(!check){check=document.createElement('button');check.type='button';check.className='im-md-check';check.contentEditable='false';check.setAttribute('role','checkbox');check.addEventListener('pointerdown',event=>event.preventDefault());check.addEventListener('touchstart',touchStart,{passive:true});check.addEventListener('touchmove',touchMove,{passive:true});check.addEventListener('touchend',touchEnd,{passive:false});check.addEventListener('touchcancel',()=>{touch=null;},{passive:true});check.addEventListener('click',click);li.prepend(check);}
+          if(!grip){
+            grip=document.createElement('button');grip.type='button';grip.className='im-task-grip';grip.contentEditable='false';
+            grip.setAttribute('aria-label','Reorder checklist item');grip.title='Drag to reorder, or use Up and Down';
+            check.after(grip);
+          }
+          grip.disabled=disabled||readOnly;
           li.dataset.checked=String(node.attrs.checked);check.disabled=disabled||readOnly;check.setAttribute('aria-checked',String(node.attrs.checked));check.setAttribute('aria-label',node.attrs.checked?'Mark item incomplete':'Mark item complete');check.textContent=node.attrs.checked?'✓':'';return true;
         };
         li.append(contentDOM);update(node);
-        return {dom:li,contentDOM,update,stopEvent:event=>!!check?.contains(event.target),ignoreMutation:m=>!!check?.contains(m.target),destroy:()=>check?.removeEventListener('click',click)};
+        const control=node=>!!check?.contains(node)||!!grip?.contains(node);
+        return {dom:li,contentDOM,update,stopEvent:event=>control(event.target),
+          ignoreMutation:m=>control(m.target)||(m.type==='attributes'&&m.target===li&&['data-task-dragging','data-task-drop'].includes(m.attributeName)),
+          destroy:()=>{cancelDrag(li);check?.removeEventListener('click',click);}};
       }}
     });
     live++;
@@ -285,7 +406,7 @@ const imRichField=(()=>{
       readOnly=false;
       // Retained prefix checkboxes become editable. Newly mounted ones already
       // see the new mode. Install the final document and caret in one update.
-      for(const checkbox of dom.querySelectorAll('.im-md-check'))checkbox.disabled=disabled;
+      for(const control of dom.querySelectorAll('.im-md-check,.im-task-grip'))control.disabled=disabled;
       view.setProps({state:newState(doc,selection),attributes:attrs});
       restoreSpoilers();
       refresh();

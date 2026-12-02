@@ -98,7 +98,7 @@ const imMarkdown=(()=>{
       s.closeBlock(n);
     },
     heading:(s,n)=>{s.write('#'.repeat(n.attrs.level)+' ');renderInline(s,n,true);s.closeBlock(n);},blockquote:base.nodes.blockquote,
-    bullet_list:base.nodes.bullet_list,ordered_list:base.nodes.ordered_list,
+    bullet_list:(s,n)=>s.options.imTaskClipboard?s.renderList(n,'  ',()=>'- '):base.nodes.bullet_list(s,n),ordered_list:base.nodes.ordered_list,
     horizontal_rule:base.nodes.horizontal_rule,
     table:(s,n)=>{
       const lines=[],row=values=>lines.push('| '+values.join(' | ')+' |');
@@ -269,6 +269,68 @@ const imMarkdown=(()=>{
     if(at<0)return text;
     const state=imRichDeps.state.EditorState.create({doc});return serialize(state.tr.setNodeMarkup(at,null,{checked:!checked}).doc);
   }
+  function taskClipboardText(doc,from,to){
+    if(from>=to)return null;
+    const start=doc.resolve(from),end=doc.resolve(to);
+    // Copy a fragment of a single line as text, even when it lives in a task.
+    if(start.sameParent(end)&&start.parent.isTextblock&&
+      (start.parentOffset!==0||end.parentOffset!==end.parent.content.size))return null;
+    const {bullet_list,ordered_list,list_item,paragraph}=schema.nodes;
+    let content=doc.slice(from,to,true).content;
+    // A selection entirely in a nested list can stand on its own.
+    for(let depth=start.sharedDepth(to);depth>0;depth--){
+      const list=start.node(depth);
+      if(list.type!==bullet_list&&list.type!==ordered_list)continue;
+      const offset=start.start(depth);
+      content=imRichDeps.model.Fragment.from(list.cut(from-offset,to-offset));
+      break;
+    }
+    const {Fragment}=imRichDeps.model;
+    let hasTask=false;
+    function close(fragment){
+      let result=fragment;
+      fragment.forEach((original,_,index)=>{
+        let node=original;
+        if(node.type===list_item&&node.firstChild?.type!==paragraph){
+          // The selection starts in a sublist. Its outer wrapper is structural.
+          node=list_item.create(null,Fragment.from(paragraph.create()).append(node.content));
+        }
+        if(node.type===list_item&&node.attrs.checked!==null)hasTask=true;
+        if(!node.isLeaf)node=node.copy(close(node.content));
+        if(node!==original)result=result.replaceChild(index,node);
+      });
+      return result;
+    }
+    content=close(content);
+    if(!hasTask)return null;
+    const selection=schema.nodes.doc.create(null,content);
+    return serializer.serialize(selection,{imTaskClipboard:true,imLastBlock:selection.lastChild});
+  }
+  function copyTaskText(event,text){
+    if(text===null||!event.clipboardData||event.defaultPrevented)return false;
+    // HTML takes precedence in some editors. Markdown is the portable form.
+    event.clipboardData.clearData();
+    event.clipboardData.setData('text/plain',text);
+    event.preventDefault();
+    return true;
+  }
+  const clipboardDocuments=new WeakSet();
+  function copyRenderedTasks(event){
+    if(!event.clipboardData||event.defaultPrevented||event.target.closest?.('input,textarea,[contenteditable]'))return;
+    const selection=event.currentTarget.getSelection();
+    if(selection?.rangeCount!==1||selection.isCollapsed)return;
+    const range=selection.getRangeAt(0),ancestor=range.commonAncestorContainer;
+    const body=(ancestor.nodeType===1?ancestor:ancestor.parentElement)?.closest('.im-rich-display');
+    if(!body?.querySelector('li[data-checked]'))return;
+    const start={node:range.startContainer,offset:range.startOffset},end={node:range.endContainer,offset:range.endOffset};
+    const doc=imRichDeps.model.DOMParser.fromSchema(schema).parse(body,{findPositions:[start,end],preserveWhitespace:'full',
+      ruleFromNode:node=>{
+        if(node.matches?.('.im-md-check,.im-spoiler:not([data-revealed])'))return {ignore:true};
+        if(node.matches?.('.im-spoiler[data-revealed]'))return {mark:'spoiler'};
+      }});
+    if(start.pos===undefined||end.pos===undefined)return;
+    copyTaskText(event,taskClipboardText(doc,start.pos,end.pos));
+  }
   function render(target,doc,onCheck,{revealSpoilers=true,spoilerReveals}={}){
     let checkbox=0;const document=target.ownerDocument;
     function hiddenText(from){
@@ -319,11 +381,15 @@ const imMarkdown=(()=>{
       if(node.type===schema.nodes.table){const wrap=document.createElement('div');wrap.className='im-md-table-wrap';out.style.minWidth=Math.max(280,node.firstChild.childCount*140)+'px';wrap.append(out);return wrap;}return out;
     }
     const fragment=document.createDocumentFragment();doc.forEach((node,pos)=>fragment.append(nodeDOM(node,pos)));target.replaceChildren(fragment);target.classList.add('im-rich-display');
+    if(checkbox&&!clipboardDocuments.has(document)){
+      clipboardDocuments.add(document);
+      document.addEventListener('copy',copyRenderedTasks);
+    }
   }
   function documentHasText(node){
     if(node.isText)return !!node.text.trim();
     for(let index=0;index<node.childCount;index++)if(documentHasText(node.child(index)))return true;
     return false;
   }
-  return {schema,parse,serialize,preview,message,snippet,bounded,toggleCheck,render,documentHasText,hasText:text=>documentHasText(parse(text)),cacheStats:()=>({documents:cache.size,characters:cachedCharacters})};
+  return {schema,parse,serialize,taskClipboardText,copyTaskText,preview,message,snippet,bounded,toggleCheck,render,documentHasText,hasText:text=>documentHasText(parse(text)),cacheStats:()=>({documents:cache.size,characters:cachedCharacters})};
 })();
