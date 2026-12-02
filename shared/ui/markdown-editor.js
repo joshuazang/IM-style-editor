@@ -21,12 +21,18 @@ const imRichField=(()=>{
       tr.setStoredMarks(state.storedMarks);
     }
     view.dispatch(imRichDeps.history.closeHistory(tr));
-    return position;
   }
   function taskGrip(root,getView,positions,editingContext){
     const document=root.ownerDocument;
-    let drag=null;
+    let drag=null,hovered=null,gripPress=null;
+    function showGrip(next=null){
+      if(next===hovered)return;
+      hovered?.removeAttribute('data-task-grip');
+      hovered=next;
+      hovered?.setAttribute('data-task-grip','');
+    }
     function cancel(invalidatedItem){
+      if(!invalidatedItem||hovered?.parentElement===invalidatedItem)showGrip();
       if(!drag||(invalidatedItem&&invalidatedItem!==drag.item&&invalidatedItem!==drag.target))return;
       const {id,target,handle,item}=drag;
       drag=null;
@@ -56,19 +62,29 @@ const imRichField=(()=>{
       if(target.dataset.taskDrop!==side)target.dataset.taskDrop=side;
     }
     const current=()=>editingContext()===drag.context&&getView().state.doc===drag.doc;
+    function gripAt(event){
+      if(event.pointerType==='touch'||editingContext()===null)return null;
+      const check=event.target.closest('.im-md-check');
+      if(!check||check.disabled||check.parentElement.parentElement?.children.length<2)return null;
+      const bounds=check.getBoundingClientRect(),offset=event.clientX-bounds.left;
+      return offset>=0&&offset<bounds.width*(12/44)?check:null;
+    }
     root.addEventListener('pointerdown',event=>{
-      const handle=event.target.closest('.im-task-grip');
-      if(!handle)return;
+      gripPress=null;
+      const handle=gripAt(event);
+      if(!handle||event.button!==0||!event.isPrimary)return;
       const context=editingContext();
-      if(context===null||event.pointerType==='touch'||event.button!==0||!event.isPrimary)return;
       event.preventDefault();
       cancel();
+      showGrip(handle);
+      gripPress=handle;
       drag={handle,item:handle.parentElement,id:event.pointerId,x:event.clientX,y:event.clientY,context,
         doc:getView().state.doc,active:false,target:null};
       handle.setPointerCapture(event.pointerId);
     });
     root.addEventListener('pointermove',event=>{
-      if(drag?.id!==event.pointerId)return;
+      if(!drag){showGrip(gripAt(event));return;}
+      if(drag.id!==event.pointerId)return;
       if(!current()){cancel();return;}
       if(!drag.active){
         if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
@@ -89,16 +105,8 @@ const imRichField=(()=>{
     const lost=event=>{if(drag?.id===event.pointerId)cancel();};
     root.addEventListener('pointercancel',lost);
     root.addEventListener('lostpointercapture',lost);
-    root.addEventListener('keydown',event=>{
-      const handle=event.target.closest('.im-task-grip');
-      if(!handle||editingContext()===null||!['ArrowUp','ArrowDown'].includes(event.key))return;
-      event.preventDefault();
-      event.stopPropagation();
-      const after=event.key==='ArrowDown',item=handle.parentElement,view=getView();
-      const position=moveTask(view,positions,item,after?item.nextElementSibling:item.previousElementSibling,after);
-      if(position!==undefined)view.nodeDOM(position)?.querySelector(':scope>.im-task-grip')?.focus({preventScroll:true});
-    });
-    return cancel;
+    root.addEventListener('pointerleave',()=>{if(!drag)showGrip();});
+    return {cancel,suppressClick:check=>check===gripPress};
   }
   function composerWrapping(){
     const cjk=/[\p{Script=Han}\u3000-\u303f\uff01-\uff65]/u;
@@ -122,7 +130,7 @@ const imRichField=(()=>{
     wrapper.className='im-rich-field';main.className='im-rich-main';toolbar.className='im-format-toolbar';toolbar.hidden=true;toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','Text formatting');
     let config={...options},source=String(options.value??'').replace(/\r\n?/g,'\n'),plain=!!options.plain,context=options.context??'',readOnly=!!options.readOnly,disabled=!!options.disabled,destroyed=false,ime=false,lastIME=0,view,focusRunning=false;
     const listPositions=new WeakMap();
-    const cancelDrag=taskGrip(dom,()=>view,listPositions,()=>disabled||readOnly||plain?null:context);
+    const reorder=taskGrip(dom,()=>view,listPositions,()=>disabled||readOnly||plain?null:context);
     let preferSelectionExtent=false;
     let revealedSpoiler=null;
     const spoilerReveals=options.spoilerReveals, persistentSpoilers=new Set();
@@ -221,7 +229,7 @@ const imRichField=(()=>{
       if(plain){toolbar.hidden=true;toggle.setAttribute('aria-expanded','false');}
       floating?.update();
     }
-    function editableChanged(){view.setProps({editable:()=>!disabled&&!readOnly,attributes:attrs});for(const b of dom.querySelectorAll('.im-md-check,.im-task-grip'))b.disabled=disabled||readOnly;refresh();}
+    function editableChanged(){view.setProps({editable:()=>!disabled&&!readOnly,attributes:attrs});for(const b of dom.querySelectorAll('.im-md-check'))b.disabled=disabled||readOnly;refresh();}
     function enter(event){
       if(event.isComposing||event.keyCode===229||ime||view.composing){lastIME=performance.now();return false;}
       if(event.key!=='Enter')return false;
@@ -352,12 +360,12 @@ const imRichField=(()=>{
         return {dom:span,contentDOM:span,ignoreMutation:event=>event.type==='attributes'&&event.target===span};
       }},
       nodeViews:{table:initial=>{const dom=document.createElement('div'),table=document.createElement('table'),contentDOM=document.createElement('tbody');dom.className='im-md-table-wrap';table.append(contentDOM);dom.append(table);const update=node=>{if(node.type!==schema.nodes.table)return false;const width=Math.max(280,node.firstChild.childCount*140)+'px';if(table.style.minWidth!==width)table.style.minWidth=width;return true;};update(initial);return {dom,contentDOM,update,ignoreMutation:m=>m.type==='attributes'&&m.target===table};},list_item:(initial,v,getPos)=>{
-        let node=initial,check=null,grip=null,touch=null,lastTouchCheck=-Infinity;const li=document.createElement('li'),contentDOM=document.createElement('div');contentDOM.className='im-md-item';
+        let node=initial,check=null,touch=null,lastTouchCheck=-Infinity;const li=document.createElement('li'),contentDOM=document.createElement('div');contentDOM.className='im-md-item';
         listPositions.set(li,getPos);
         const toggleCheck=focus=>{const pos=getPos();if(!disabled&&!readOnly&&typeof pos==='number'){const focused=v.hasFocus();v.dispatch(v.state.tr.setNodeMarkup(pos,null,{checked:!node.attrs.checked}));if(focus&&(focused||config.focusOnCheck!==false))v.focus();}};
         const click=event=>{
           event.preventDefault();event.stopPropagation();
-          if(event.detail>0&&performance.now()-lastTouchCheck<500)return;
+          if(event.detail>0&&(reorder.suppressClick(check)||performance.now()-lastTouchCheck<500))return;
           toggleCheck(!phone&&event.pointerType!=='touch'&&!event.sourceCapabilities?.firesTouchEvents);
         };
         const touchStart=event=>{const p=event.touches[0];touch=event.touches.length===1?{id:p.identifier,x:p.clientX,y:p.clientY}:null;};
@@ -374,23 +382,17 @@ const imRichField=(()=>{
           if(next.type!==schema.nodes.list_item)return false;node=next;
           const task=node.attrs.checked!==null;li.toggleAttribute('data-task',task);
           if(!task){
-            delete li.dataset.checked;cancelDrag(li);check?.remove();grip?.remove();check=grip=null;
+            delete li.dataset.checked;reorder.cancel(li);check?.remove();check=null;
             return true;
           }
           if(!check){check=document.createElement('button');check.type='button';check.className='im-md-check';check.contentEditable='false';check.setAttribute('role','checkbox');check.addEventListener('pointerdown',event=>event.preventDefault());check.addEventListener('touchstart',touchStart,{passive:true});check.addEventListener('touchmove',touchMove,{passive:true});check.addEventListener('touchend',touchEnd,{passive:false});check.addEventListener('touchcancel',()=>{touch=null;},{passive:true});check.addEventListener('click',click);li.prepend(check);}
-          if(!grip){
-            grip=document.createElement('button');grip.type='button';grip.className='im-task-grip';grip.contentEditable='false';
-            grip.setAttribute('aria-label','Reorder checklist item');grip.title='Drag to reorder, or use Up and Down';
-            check.after(grip);
-          }
-          grip.disabled=disabled||readOnly;
           li.dataset.checked=String(node.attrs.checked);check.disabled=disabled||readOnly;check.setAttribute('aria-checked',String(node.attrs.checked));check.setAttribute('aria-label',node.attrs.checked?'Mark item incomplete':'Mark item complete');check.textContent=node.attrs.checked?'✓':'';return true;
         };
         li.append(contentDOM);update(node);
-        const control=node=>!!check?.contains(node)||!!grip?.contains(node);
+        const control=node=>!!check?.contains(node);
         return {dom:li,contentDOM,update,stopEvent:event=>control(event.target),
           ignoreMutation:m=>control(m.target)||(m.type==='attributes'&&m.target===li&&['data-task-dragging','data-task-drop'].includes(m.attributeName)),
-          destroy:()=>{cancelDrag(li);check?.removeEventListener('click',click);}};
+          destroy:()=>{reorder.cancel(li);check?.removeEventListener('click',click);}};
       }}
     });
     live++;
@@ -406,7 +408,7 @@ const imRichField=(()=>{
       readOnly=false;
       // Retained prefix checkboxes become editable. Newly mounted ones already
       // see the new mode. Install the final document and caret in one update.
-      for(const control of dom.querySelectorAll('.im-md-check,.im-task-grip'))control.disabled=disabled;
+      for(const checkbox of dom.querySelectorAll('.im-md-check'))checkbox.disabled=disabled;
       view.setProps({state:newState(doc,selection),attributes:attrs});
       restoreSpoilers();
       refresh();

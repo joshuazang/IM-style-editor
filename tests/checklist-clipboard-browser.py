@@ -51,27 +51,35 @@ def reorder(page, field):
         return rows.locator(':scope > .im-md-item > p').all_text_contents()
 
     first = rows.first
-    handle = first.locator(':scope > .im-task-grip')
     text = first.locator(':scope > .im-md-item > p')
     checkbox = first.locator(':scope > .im-md-check')
     text.hover()
-    expect(handle).to_have_css('opacity','0')
+    expect(field.locator('[data-task-grip]')).to_have_count(0)
     assert text.evaluate('node=>getComputedStyle(node).cursor') == 'text'
     checkbox.hover()
     expect(checkbox).to_have_css('cursor','pointer')
-    expect(handle).to_have_css('opacity','1')
-    handle.hover()
-    expect(handle).to_have_css('cursor','grab')
-    h, c = handle.bounding_box(), checkbox.bounding_box()
-    assert h['x']+h['width'] <= c['x']+12.5
-    assert h['x']+h['width'] < text.bounding_box()['x']
+    assert checkbox.evaluate('node=>getComputedStyle(node,"::after").content') == 'none'
+    checkbox.hover(position={'x':5,'y':20})
+    expect(checkbox).to_have_css('cursor','grab')
+    assert checkbox.evaluate('node=>getComputedStyle(node,"::after").width') == '8px'
+    assert checkbox.bounding_box()['x'] + 12 < text.bounding_box()['x']
 
     def gesture(cancel=False):
         destination = rows.nth(1)
-        destination.scroll_into_view_if_needed()
-        start = handle.bounding_box()
+        field.scroll_into_view_if_needed()
+        field.evaluate('''node=>{
+            const rows=node.querySelectorAll(':scope > ul > li');
+            const upper=rows[0].querySelector('.im-md-check').getBoundingClientRect();
+            const lower=rows[1].getBoundingClientRect();
+            const bounds=node.getBoundingClientRect();
+            const dragCenter=(upper.top+20+lower.top+lower.height/2+4)/2;
+            node.scrollTop+=dragCenter-(bounds.top+Math.min(bounds.bottom,innerHeight))/2;
+        }''')
+        start = checkbox.bounding_box()
         target = destination.bounding_box()
-        x,y = target['x']+25,target['y']+target['height']-8
+        x,y = target['x']+25,target['y']+target['height']/2+4
+        assert checkbox.evaluate('(node,[x,y])=>node.contains(node.ownerDocument.elementFromPoint(x,y))',
+                                 [start['x']+5,start['y']+20]), start
         assert destination.evaluate('(node,[x,y])=>node.contains(node.ownerDocument.elementFromPoint(x,y))',[x,y]), target
         page.mouse.move(start['x']+5,start['y']+20)
         page.mouse.down()
@@ -92,7 +100,7 @@ def reorder(page, field):
     expect(rows.nth(1).locator(':scope > .im-md-check')).to_have_attribute('aria-checked','false')
     field.press('Control+z')
     assert labels() == ['Alpha','Bravo','Charlie']
-    handle.press('ArrowDown')
+    gesture()
     assert labels() == ['Bravo','Alpha','Charlie']
     rows.first.locator(':scope > .im-md-check').click()
     expect(rows.first.locator(':scope > .im-md-check')).to_have_attribute('aria-checked','false')
@@ -176,7 +184,7 @@ def run(browser, path, width):
         page.wait_for_function('text=>notes.a.content.text.includes(text)',arg=saved)
         expect(field).to_have_count(0)
     else:
-        expect(field.locator('.im-task-grip').first).not_to_be_visible()
+        expect(field.locator('[data-task-grip]')).to_have_count(0)
     assert not errors, errors
     print(f'PASS {path} {width}px: task Markdown clipboard, cut/undo and paste, desktop grip, reorder and touch isolation.',flush=True)
     context.close()
