@@ -26,6 +26,29 @@ function imWatchSearchPanel(panel){
  update();
  return {update,destroy(){closed=true;cancelAnimationFrame(frame);sizes.disconnect();changes.disconnect();window.removeEventListener('resize',schedule);visual?.removeEventListener('resize',schedule);visual?.removeEventListener('scroll',schedule);panel.style.removeProperty('--ui-search-shift');panel.style.removeProperty('--ui-search-height');}};
 }
+function messageDayKey(timestamp){
+ const date=new Date(timestamp||NaN);
+ return Number.isNaN(+date)?'earlier':`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+function messageDayLabel(timestamp){
+ const day=messageDayKey(timestamp);
+ if(day==='earlier')return 'Earlier';
+ const today=new Date(),date=new Date(timestamp),yesterday=new Date(today);
+ yesterday.setDate(today.getDate()-1);
+ if(day===messageDayKey(today))return 'Today';
+ if(day===messageDayKey(yesterday))return 'Yesterday';
+ return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:date.getFullYear()===today.getFullYear()?undefined:'numeric'}).format(date);
+}
+function imDaySelection(ids,selected){
+ const checked=ids.every(id=>selected.has(id));
+ return {checked,path:checked?'m6 10 3 3 5-6':'M6 10h8M10 6v8'};
+}
+function imToggleDaySelection(ids,selected){
+ const next=new Set(selected),{checked}=imDaySelection(ids,selected);
+ for(const id of ids)checked?next.delete(id):next.add(id);
+ return next;
+}
+
 function imDateInput(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
  const [year,month,day]=value.split('-').map(Number),date=new Date(0);date.setFullYear(year,month-1,day);date.setHours(0,0,0,0);

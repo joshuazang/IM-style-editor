@@ -196,8 +196,10 @@ function mainMenu(event) {
     ['Color palette', 'palette', () => appearanceDialog('palette')],
     ['Font size', 'textSize', () => appearanceDialog('fontSize')],
     ['Paragraph spacing', 'textSize', () => appearanceDialog('paragraphSpacing')],
+    ['Board view', 'mosaic', () => appearanceDialog('boardView')],
+    ['Card View dimming', 'palette', () => appearanceDialog('cardBackdrop')],
     ['Arrange tags', 'tag', () => arrangeTagsDialog()], null,
-    ...(Array.isArray(s.settings.mosaicCardOrder) ? [
+    ...(s.settings.mosaicBoardView !== 'date' && Array.isArray(s.settings.mosaicCardOrder) ? [
       ['Reset card order', 'mosaic', () => {
         const before = boardMotion.snapshot(mounted),
           settings = {
@@ -372,21 +374,40 @@ function replaceEmojiDialog(from) {
   input.select();
 }
 
+const appearanceOptions = {
+  palette: {
+    key: 'mosaicPalette', title: 'Color palette', items: MosaicModel.palettes
+  },
+  fontSize: {
+    key: 'mosaicFontSize', title: 'Font size',
+    items: Object.entries(MosaicModel.fontSizes).map(([id, value]) => ({id, ...value}))
+  },
+  boardView: {
+    key: 'mosaicBoardView', title: 'Board view', defaultId: 'custom',
+    items: [
+      {id: 'custom', name: 'Custom Order', description: 'Arrange cards by dragging them.'},
+      {id: 'date', name: 'By Date', description: 'Group cards by creation date, newest first.'}
+    ]
+  },
+  cardBackdrop: {
+    key: 'mosaicCardBackdrop', title: 'Card View dimming', defaultId: 'low',
+    items: [
+      {id: 'low', name: 'Low', description: 'The original, lighter backdrop.'},
+      {id: 'high', name: 'High', description: 'A darker backdrop behind the open card.'}
+    ]
+  }
+};
+
 function appearanceDialog(kind) {
   if (kind === 'paragraphSpacing') {
     paragraphSpacingDialog();
     return;
   }
   const s = active,
-    key = kind === 'palette' ? 'mosaicPalette' : 'mosaicFontSize',
-    d = openModal('appearance', kind === 'palette' ? 'Color palette' : 'Font size');
+    {key, title, items, defaultId} = appearanceOptions[kind],
+    d = openModal('appearance', title);
   d.root.append(el('p', 'dialog-help', 'For this note. Saved through Standard Notes.'));
-  const choices = el('div', 'appearance-choices'),
-    items = kind === 'palette' ? MosaicModel.palettes : Object.entries(MosaicModel.fontSizes).map(([id, value]) =>
-      ({
-        id,
-        ...value
-      }));
+  const choices = el('div', 'appearance-choices');
   const controls = [];
   for (const item of items) {
     const choice = button(item.name, null, async () => {
@@ -395,12 +416,12 @@ function appearanceDialog(kind) {
       d.busy = true;
       controls.forEach(control => control.disabled = true);
       try {
-        await update(s, {
-          settings: {
-            ...s.settings,
-            [key]: item.id
-          }
-        });
+        const settings = {...s.settings};
+        if (item.id === defaultId) delete settings[key];
+        else settings[key] = item.id;
+        const save = update(s, {settings});
+        if (kind === 'boardView') viewport.scrollTop = 0;
+        await save;
       } catch (error) {
         dialogError(d, 'Saving was not confirmed. Keep this editor open and retry saving.');
       } finally {

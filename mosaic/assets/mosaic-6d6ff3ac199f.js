@@ -1,3 +1,5 @@
+"use strict";
+const MOSAIC_VERSION="1.5.60";
 /* IM_SHARED_CORE_BEGIN def31902d6875b626cd5099dd4a27a51aa1a9367e9ad0c13bae6aeb9cbcd2853 */
 /* Format 3 only. One text representation; immutable decoded records and cached bubble text. */
 const imFormat = (() => {
@@ -1017,7 +1019,7 @@ function imStatusClearHelp(flags){
 }
 
 /* IM_SHARED_CORE_END */
-/* IM_SHARED_UI_BEGIN a31ffd84c81da5e93babc4ea070bfc438a449df40cfb7421ae3a227f96c14f04 */
+/* IM_SHARED_UI_BEGIN 640b45519b3fb604be29a0ebb8b1d8391c64ea3ec1e1f6b8c2cd6791b5e43d4d */
 /* Local editor dependencies; pinned official source and licenses in shared/vendor/markdown-sources.json and THIRD-PARTY-NOTICES.md. */
 const imRichDeps=(()=>{
 const modules={
@@ -24545,6 +24547,29 @@ function imWatchSearchPanel(panel){
  update();
  return {update,destroy(){closed=true;cancelAnimationFrame(frame);sizes.disconnect();changes.disconnect();window.removeEventListener('resize',schedule);visual?.removeEventListener('resize',schedule);visual?.removeEventListener('scroll',schedule);panel.style.removeProperty('--ui-search-shift');panel.style.removeProperty('--ui-search-height');}};
 }
+function messageDayKey(timestamp){
+ const date=new Date(timestamp||NaN);
+ return Number.isNaN(+date)?'earlier':`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+function messageDayLabel(timestamp){
+ const day=messageDayKey(timestamp);
+ if(day==='earlier')return 'Earlier';
+ const today=new Date(),date=new Date(timestamp),yesterday=new Date(today);
+ yesterday.setDate(today.getDate()-1);
+ if(day===messageDayKey(today))return 'Today';
+ if(day===messageDayKey(yesterday))return 'Yesterday';
+ return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:date.getFullYear()===today.getFullYear()?undefined:'numeric'}).format(date);
+}
+function imDaySelection(ids,selected){
+ const checked=ids.every(id=>selected.has(id));
+ return {checked,path:checked?'m6 10 3 3 5-6':'M6 10h8M10 6v8'};
+}
+function imToggleDaySelection(ids,selected){
+ const next=new Set(selected),{checked}=imDaySelection(ids,selected);
+ for(const id of ids)checked?next.delete(id):next.add(id);
+ return next;
+}
+
 function imDateInput(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
  const [year,month,day]=value.split('-').map(Number),date=new Date(0);date.setFullYear(year,month-1,day);date.setHours(0,0,0,0);
@@ -24752,3498 +24777,4309 @@ function imCreateTrashView({root = document.createElement('section'), variant, c
 }
 
 /* IM_SHARED_UI_END */
-/* Visible bubble-to-bubble spacing; timestamps never change message order. */
-function imMessageGap(previous, current, newDay) {
-  if (!previous || newDay) return 0;
-  const before = Date.parse(previous.createdAt);
-  const after = Date.parse(current.createdAt);
-  if (!Number.isFinite(before) || !Number.isFinite(after) || after < before) return 2;
-  const elapsed = after - before;
-  if (elapsed <= 5 * 60 * 1000) return 2;
-  if (elapsed < 60 * 60 * 1000) return 7;
-  return 12;
-}
 
-function ImToolbarIcon({name}){
- const icon=imToolbarIcons[name];
- return x.jsx('svg',{className:'ui-toolbar-icon',width:icon.size,height:icon.size,viewBox:icon.viewBox,fill:'none',stroke:'currentColor',strokeWidth:icon.stroke,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:'false',dangerouslySetInnerHTML:{__html:icon.markup}});
-}
-/* Shared static vectors; note text never becomes SVG markup. */
-function ImUiIcon({name}) {
-  const markup=Object.hasOwn(imUiIcons,name)?imUiIcons[name]:imUiIcons.mosaic;
-  return x.jsx('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:'false',dangerouslySetInnerHTML:{__html:markup}});
-}
-function ImMessageActions({message,tags,actions,onToggle}) {
-  if(!message)return null;
-  return x.jsxs(x.Fragment,{children:[
-    x.jsx('section',{className:'ui-tag-panel','aria-label':'Emoji picker',children:
-      x.jsx('div',{className:'ui-tag-grid',role:'group','aria-label':'Emoji picker',children:tags.map(tag=>x.jsx('button',{type:'button',className:'ui-tag-choice','aria-label':'Tag '+tag,'aria-pressed':message.reactions.includes(tag),onClick:()=>onToggle(tag),children:tag},tag))})
-    }),
-    x.jsx('div',{className:'ui-action-panel',children:actions.map((action,index)=>action?x.jsxs('button',{type:'button',role:'menuitem',className:action[3]?'danger':undefined,onClick:action[2],children:[x.jsx(ImUiIcon,{name:action[1]}),x.jsx('span',{children:action[0]})]},action[0]):x.jsx('hr',{},'separator-'+index))})
-  ]});
-}
-
-/* Readable React hooks/components, inlined with the existing static runtime. */
-function imUseTransfer({ noteRef, messages, settings, save, clearFilters, selected }) {
-  const [dialog, setDialog] = dt.useState(null);
-  const [notice,setNoticeValue]=dt.useState(''),noticeTimer=dt.useRef(0);
-  const setNotice=value=>{clearTimeout(noticeTimer.current);setNoticeValue(value);if(value)noticeTimer.current=setTimeout(()=>setNoticeValue(''),5000)};
-  dt.useEffect(()=>()=>clearTimeout(noticeTimer.current),[]);
-  const latest = dt.useRef(null);
-  latest.current = { messages, settings, save, clearFilters, selected };
-  const noteId = noteRef.current?.uuid;
-  const request = dt.useRef(0);
-  dt.useEffect(() => {
-    request.current++; setDialog(null); setNotice('');
-  }, [noteId]);
-  const mark=(records,flag,uuid)=>{
-    const note=noteRef.current;if(!note||note.uuid!==uuid)return;
-    const originals=new Map(records.map(message=>[message.id,message.text]));
-    const current=imFormat.readMessages(note);
-    const next=current.map(message=>originals.get(message.id)===message.text&&!Object.hasOwn(message,flag)
-      ? {...message,[flag]:true}:message);
-    if(next.some((message,i)=>message!==current[i]))latest.current.save(next)?.catch(()=>{});
-  };
-  const exportRecords = async (records, replyExport=false, sourceNoteId=null) => {
-    const note = noteRef.current;
-    if (!note) return;
-    if (!records.length) return;
-    const text = imTransfer.create(records.map(message=>({...message,exported:true})), latest.current.settings, sourceNoteId??note.uuid);
-    const uuid = note.uuid;
-    const copied=await imWriteClipboard(text);
-    if(noteRef.current?.uuid!==uuid)return;
-    if(copied){mark(records,'exported',uuid);setNotice(replyExport?'Copied. Open another note and choose Import from clipboard.':`${records.length} message${records.length === 1 ? '' : 's'} exported to clipboard, with timestamps and tags.`);}
-    else setDialog({ kind: 'export', text, uuid, records, replyExport });
-  };
-  const exportSelected=()=>exportRecords(latest.current.messages.filter(message=>latest.current.selected.has(message.id)));
-  const exportReply=reply=>{const original=imReplyTarget(latest.current.messages,reply,noteRef.current?.uuid);return exportRecords([original||imReplyRecord(reply)],true,original?null:reply.noteId);};
-  const openImport = async () => {
-    const note = noteRef.current;
-    if (!note || imFormat.inspect(note.content?.text).kind === 'damaged') return;
-    const uuid = note.uuid, ticket = ++request.current;
-    setDialog({ kind: 'import', text: '', uuid, reading: true });
-    try {
-      const text = await navigator.clipboard.readText();
-      if (ticket === request.current && noteRef.current?.uuid === uuid) setDialog({ kind: 'import', text, uuid });
-    } catch {
-      if (ticket === request.current && noteRef.current?.uuid === uuid) setDialog({ kind: 'import', text: '', uuid,
-        hint: 'Your browser could not read the clipboard. Paste the copied messages below instead.' });
-    }
-  };
-  const close = () => { request.current++; setDialog(null); };
-  const openClearClipboard=()=>{
-    request.current++;setDialog({kind:'clear',uuid:noteRef.current?.uuid});
-  };
-  const clearClipboard=async()=>{
-    if(dialog?.kind!=='clear'||dialog.busy)return;
-    const ticket=++request.current;
-    setDialog(current=>({...current,busy:true,error:''}));
-    const cleared=await imClearClipboard();
-    if(ticket!==request.current)return;
-    if(cleared){setDialog(null);setNotice('Clipboard cleared')}
-    else setDialog(current=>({...current,busy:false,error:'Clipboard clearing was blocked. Try again while the editor is open.'}));
-  };
-  const apply = async (clearAfter=false) => {
-    clearAfter=clearAfter===true;
-    if (!dialog || dialog.kind !== 'import' || dialog.busy || dialog.reading || noteRef.current?.uuid !== dialog.uuid) return;
-    const payload = imTransfer.read(dialog.text);
-    if (!payload.ok) { setDialog(current => ({ ...current, error: payload.error })); return; }
-    const destination = latest.current;
-    const result = imTransfer.merge(destination.messages, payload, imFormat.readTrash(noteRef.current));
-    if (!result.added.length&&!clearAfter) {
-      setNotice('These messages are already in this note. No duplicates were added.'); close(); return;
-    }
-    // Keep the destination appearance and manual order; append unfamiliar tags.
-    const usedTags = new Set(result.added.flatMap(message => message.reactions));
-    const order = [...new Set([...(destination.settings.reactionOrder || []),
-      ...(Array.isArray(payload.settings.reactionOrder) ? payload.settings.reactionOrder.filter(tag => typeof tag === 'string' && usedTags.has(tag)) : []), ...usedTags])];
-    setDialog(current => ({ ...current, busy: true, clearAfter }));
-    try {
-      const saved = destination.save(result.messages, { ...destination.settings, reactionOrder: order });
-      if (!saved) throw new Error('Saving is currently paused.');
-      await saved;
-      if (noteRef.current?.uuid !== dialog.uuid) return;
-      destination.clearFilters();
-      setNotice(result.added.length?`Imported ${result.added.length} message${result.added.length === 1 ? '' : 's'}${result.skipped ? `; ${result.skipped} duplicate${result.skipped === 1 ? '' : 's'} skipped` : ''}.`:'These messages are already in this note. No duplicates were added.');
-      if(clearAfter)openClearClipboard();else close();
-    } catch {
-      if (noteRef.current?.uuid === dialog.uuid) setDialog(current => ({ ...current, busy: false,
-        error: 'The host has not confirmed saving. Keep this note open, close this window, and use Retry save above. Your clipboard and the existing messages have not been replaced.' }));
-    }
-  };
-  const copyRecords=async records=>{
-    const uuid=noteRef.current?.uuid;if(!uuid||!records.length)return;
-    const text=records.map(message=>message.text).join('\n\n');
-    const copied=await imWriteClipboard(text);
-    if(noteRef.current?.uuid!==uuid)return;
-    if(copied){mark(records,'copied',uuid);setNotice('Copied')}
-    else setDialog({kind:'copy',text,uuid,records});
-  };
-  const copyMessage=message=>copyRecords([message]);
-  const copySelected=()=>copyRecords(latest.current.messages.filter(message=>latest.current.selected.has(message.id)));
-  const manualCopied=()=>{if(dialog){mark(dialog.records||[],dialog.kind==='export'?'exported':'copied',dialog.uuid);setNotice(dialog.replyExport?'Copied. Open another note and choose Import from clipboard.':dialog.kind==='export'?'Exported to clipboard':'Copied')}};
-  return { dialog, notice, exportSelected, exportReply, copyMessage, copySelected, manualCopied, openImport, openClearClipboard, clearClipboard, close, apply, dismissNotice: () => setNotice(''), notify:setNotice,
-    edit: text => { request.current++; setDialog(current => ({ ...current, text, reading: false, error: '' })); } };
-}
-function ImTransferDialog({ transfer }) {
-  const { dialog } = transfer;
-  const box = dt.useRef(null), previouslyFocused = dt.useRef(null);
-  dt.useEffect(() => {
-    previouslyFocused.current = document.activeElement;
-    box.current?.querySelector('textarea')?.focus();
-    return () => previouslyFocused.current?.isConnected && previouslyFocused.current.focus();
-  }, []);
-  const exported = dialog.kind !== 'import', plain = dialog.kind === 'copy';
-  const parsed = exported || !dialog.text.trim() ? null : imTransfer.read(dialog.text);
-  const error = dialog.error || (parsed && !parsed.ok ? parsed.error : '');
-  return x.jsx('div', { className: 'transfer-backdrop', onPointerDown: event => {
-    if (event.target === event.currentTarget && !dialog.busy) transfer.close();
-  }, children: x.jsxs('section', { ref: box, className: `transfer-dialog${exported?' manual-copy-dialog':''}`, role: 'dialog', 'aria-modal': true,
-    'aria-labelledby': 'transfer-title', onKeyDown: event => {
-      event.stopPropagation();
-      if (event.key === 'Escape' && !dialog.busy) { event.preventDefault(); transfer.close(); }
-      if (event.key === 'Tab') {
-        const elements = [...box.current.querySelectorAll('button:not(:disabled),textarea:not(:disabled)')];
-        const first = elements[0], last = elements.at(-1);
-        if (!first) { event.preventDefault(); return; }
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      }
-    }, children: [
-      x.jsx('h2', { id: 'transfer-title', children: plain ? 'Copy message' : exported ? 'Export messages' : 'Import from clipboard' }),
-      x.jsx('p', { children: exported ? (plain?'Automatic copying was unavailable. Select and copy the message below.':'Automatic copying was unavailable. Copy all the text below; it contains the complete selected message records.') :
-        'Import an exported message selection or a complete IM note. Your current messages and appearance stay in place. Imported bubbles keep their timestamps and tags and show an Imported label.' }),
-      dialog.hint && x.jsx('p', { children: dialog.hint }),
-      x.jsx(ImPrivateTextarea, { 'aria-label': plain ? 'Message text to copy' : exported ? 'Message export' : 'Paste exported messages', value: dialog.text,
-        readOnly: exported, disabled: dialog.busy, onChange: event => transfer.edit(event.target.value),
-        onFocus: exported ? event => event.currentTarget.select() : undefined, spellCheck: false }),
-      dialog.reading && x.jsx('p', { role: 'status', children: 'Reading clipboard… You can also paste below.' }),
-      parsed?.ok && x.jsxs('div', { className: 'transfer-preview', children: [
-        x.jsx('p', { children: `${parsed.messages.length} message${parsed.messages.length === 1 ? '' : 's'} ready to import` }),
-        ...parsed.messages.map(message => x.jsxs('article', { children: [
-          x.jsx('div', { className: 'transfer-preview-body', children: message.text }),
-          x.jsx('small', { children: [message.createdAt || 'No timestamp', ' ', message.reactions.join(' ')] })
-        ] }, message.id))
-      ] }),
-      error && x.jsx('p', { role: 'alert', children: error }),
-      x.jsxs('div', { className: `transfer-actions${exported?'':' clipboard-import-actions'}`, children: [
-        x.jsx('button', { type: 'button', className: 'plain', disabled: dialog.busy, onClick: transfer.close, children: exported ? 'Close' : 'Cancel' }),
-        exported ? x.jsx('button', { type: 'button', onClick: () => {
-          const field = box.current.querySelector('textarea'); field.focus(); field.select();
-          let copied=false;try{copied=document.execCommand('copy')}catch{}
-          if(copied)transfer.manualCopied();else field.select();
-        }, children: 'Select and copy' }) :
-        x.jsx('button', { type: 'button', disabled: !parsed?.ok || dialog.busy || dialog.reading, onClick: ()=>transfer.apply(false),
-          children: dialog.busy&&!dialog.clearAfter ? 'Importing…' : 'Import' }),
-        !exported&&x.jsx('button', { type:'button',className:'danger',disabled:!parsed?.ok||dialog.busy||dialog.reading,onClick:()=>transfer.apply(true),
-          children:dialog.busy&&dialog.clearAfter?'Importing…':'Import and clear clipboard' })
-      ] })
-    ] }) });
-}
-function ImClearClipboardDialog({transfer}) {
-  const root=dt.useRef(null),dialog=transfer.dialog;
-  dt.useEffect(()=>{
-    const previous=document.activeElement;root.current?.querySelector('button')?.focus({preventScroll:true});
-    return()=>{const target=previous?.isConnected?previous:document.querySelector('.more-button,.composer textarea');target?.focus({preventScroll:true});};
-  },[]);
-  return x.jsx('div',{className:'transfer-backdrop',onPointerDown:event=>{
-    if(event.target===event.currentTarget&&!dialog.busy)transfer.close();
-  },children:x.jsxs('section',{
-    ref:root,className:'transfer-dialog clipboard-clear-dialog',role:'dialog','aria-modal':true,'aria-labelledby':'clipboard-clear-title',onKeyDown:event=>{
-      event.stopPropagation();
-      if(event.key==='Escape'&&!dialog.busy){event.preventDefault();transfer.close();}
-      if(event.key==='Tab'){
-        const buttons=[...root.current.querySelectorAll('button:not(:disabled)')],first=buttons[0],last=buttons.at(-1);
-        if(!first){event.preventDefault();return;}
-        if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-        else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
-      }
-    },children:[
-      x.jsx('h2',{id:'clipboard-clear-title',children:'Clear clipboard?'}),
-      x.jsx('p',{children:'Do you want to clear your clipboard?'}),
-      dialog.error&&x.jsx('p',{role:'alert',children:dialog.error}),
-      x.jsxs('div',{className:'transfer-actions',children:[
-        x.jsx('button',{type:'button',className:'plain',disabled:dialog.busy,onClick:transfer.close,children:'Cancel'}),
-        x.jsx('button',{type:'button',className:'danger',disabled:dialog.busy,onClick:transfer.clearClipboard,children:dialog.busy?'Clearing…':'Yes, clear'})
-      ]})
-    ]})});
-}
-function ImRecoveryView({ error, restore }) {
-  const proposal = error.proposal;
-  return x.jsxs('div', { className: 'format-recovery', children: [
-    x.jsx('p', { role: 'alert', children: proposal ?
-      'The record separators appear to have changed. Saving is paused. Review the recovered bubbles below, then restore them. The complete original text will be kept in this note as a recovery backup. Line breaks that were already flattened cannot be reconstructed.' :
-      'This note’s bubble records are incomplete or damaged. Saving is paused to protect the original. Open the plain-text editor to repair the records, or copy the complete original below.' }),
-    proposal && x.jsxs('section', { className: 'recovery-preview', 'aria-label': 'Recovered bubbles preview', children: [
-      x.jsx('p', { children: `${proposal.messages.length} bubbles recovered${proposal.extraText ? '; text outside the records is included as additional bubbles' : ''}.` }),
-      x.jsx('button', { type: 'button', onClick: restore, children: 'Restore recovered bubbles' }),
-      ...proposal.messages.map(message => x.jsxs('article', { children: [
-        x.jsx('div', { className: 'transfer-preview-body', children: message.text }),
-        x.jsx('small', { children: [message.createdAt || 'No timestamp', ' ', message.reactions.join(' ')] })
-      ] }, message.id))
-    ] }),
-    x.jsxs('details', { open: !proposal, children: [x.jsx('summary', { children: 'Complete original text' }),
-      x.jsx(ImPrivateTextarea, { 'aria-label': 'Original note text for recovery', readOnly: true, value: error.text })] })
-  ] });
-}
-
-/* Local viewport behavior only: no network, persistence, or clipboard access. */
-function imBottomThreshold(list){return Math.max(48,Math.min(120,list.clientHeight*.15));}
-function imUseMessageViewport({ scroller, composer, noteId, messages,viewKey }) {
-  const [awayFromBottom, setAwayFromBottom] = dt.useState(false);
-  const [newCount,setNewCount]=dt.useState(0),unread=dt.useRef(new Set()),previous=dt.useRef(null);
-  const measure = dt.useRef(() => {});
-  dt.useLayoutEffect(() => {
-    const list = scroller.current, input = composer.current;
-    if (!list || !input) return;
-    let frame = 0, animation = 0, gesture = null;
-    let lastHeight = list.clientHeight, lastComposerHeight = Math.ceil(input.getBoundingClientRect().height);
-    let lastTop = list.scrollTop;
-    let opened=false;
-    const near=()=>list.scrollHeight-list.clientHeight-list.scrollTop<=imBottomThreshold(list);
-    let pinned = near();
-    const clearUnread=()=>{if(unread.current.size){unread.current.clear();setNewCount(0)}};
-    const controller={following:false,cancel:()=>{cancelAnimationFrame(animation);if(controller.following)list.imVirtual?.releaseFollow();controller.following=false;},follow:()=>{
-      controller.cancel();controller.following=true;
-      const start=list.scrollTop,started=performance.now();
-      const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const tick=now=>{
-        const progress=reduced?1:Math.min(1,(now-started)/300),ease=1-Math.pow(1-progress,3);
-        list.scrollTop=start+(Math.max(0,list.scrollHeight-list.clientHeight)-start)*ease;
-        if(progress<1)animation=requestAnimationFrame(tick);
-        else{controller.following=false;pinned=true;clearUnread();schedule();}
-      };
-      animation=requestAnimationFrame(tick);
-    }};
-    list.imScroll=controller;
-    const update = () => {
-      const height = Math.ceil(input.getBoundingClientRect().height);
-      const shell = input.closest('.editor-shell');
-      const header=shell?.querySelector('.message-tools');
-      if(shell&&header)shell.style.setProperty('--toolbar-height',Math.max(62,Math.ceil(header.getBoundingClientRect().height)+6)+'px');
-      if (shell && shell.style.getPropertyValue('--composer-height') !== `${height}px`) {
-        shell.style.setProperty('--composer-height', `${height}px`);
-      }
-      if(!opened&&list.querySelector('.message-bubble')){list.scrollTop=list.scrollHeight;opened=true;pinned=true;}
-      if (!controller.following && pinned && (Math.abs(list.scrollTop-lastTop)<=2 || near()) && (list.clientHeight !== lastHeight || height !== lastComposerHeight)) list.scrollTop = list.scrollHeight;
-      lastHeight = list.clientHeight; lastComposerHeight = height; lastTop = list.scrollTop;
-      pinned = near();
-      if(pinned&&!controller.following)clearUnread();
-      setAwayFromBottom(!pinned&&!controller.following);
-    };
-    const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(update);
-    };
-    measure.current = schedule;
-    const blurInput = () => {
-      if (!window.matchMedia('(pointer:coarse) and (hover:none)').matches) return;
-      const active = document.activeElement;
-      if (active && input.contains(active) && active.matches('textarea,input,[contenteditable=true]')) {
-        active.blur();
-      }
-    };
-    const down = event => {
-      controller.cancel();
-      if (event.pointerType === 'touch' && event.isPrimary !== false) {
-        gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, top: list.scrollTop };
-      }
-    };
-    const move = event => {
-      if (!gesture || event.pointerId !== gesture.id) return;
-      const dx = Math.abs(event.clientX - gesture.x), dy = Math.abs(event.clientY - gesture.y);
-      if (dy > 10 && dy > dx) blurInput();
-    };
-    const end = () => { gesture = null; };
-    const wheel=()=>controller.cancel();
-    const key=event=>{if(['PageUp','PageDown','Home','End','ArrowUp','ArrowDown',' '].includes(event.key))controller.cancel();};
-    const scroll = () => {
-      // Programmatic scrolling and keyboard-induced viewport changes do not dismiss input.
-      if (gesture && Math.abs(list.scrollTop - gesture.top) > 2) blurInput();
-      schedule();
-    };
-    list.addEventListener('pointerdown', down, { passive: true });
-    list.addEventListener('pointermove', move, { passive: true });
-    list.addEventListener('scroll', scroll, { passive: true });
-    list.addEventListener('wheel',wheel,{passive:true});
-    list.addEventListener('keydown',key);
-    window.addEventListener('pointerup', end, { passive: true });
-    window.addEventListener('pointercancel', end, { passive: true });
-    const observer = new ResizeObserver(schedule);
-    observer.observe(list);
-    observer.observe(input);
-    const header=input.closest('.editor-shell')?.querySelector('.message-tools');if(header)observer.observe(header);
-    update();
-    return () => {
-      cancelAnimationFrame(frame);
-      controller.cancel();delete list.imScroll;
-      if(list.imSelectionTouch)list.imSelectionTouch.gesture=null;
-      observer.disconnect();
-      list.removeEventListener('pointerdown', down);
-      list.removeEventListener('pointermove', move);
-      list.removeEventListener('scroll', scroll);
-      list.removeEventListener('wheel',wheel);
-      list.removeEventListener('keydown',key);
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-      measure.current = () => {};
-    };
-  }, [noteId]);
-  dt.useLayoutEffect(() => {
-    const old=previous.current,list=scroller.current,ids=new Set(messages.map(message=>message.id));
-    if(!old||old.noteId!==noteId||old.viewKey!==viewKey){unread.current.clear();setNewCount(0);}
-    else if(list){
-      const last=messages.findIndex(message=>message.id===old.last);
-      if(last>=0&&!list.imScroll?.following&&list.scrollHeight-list.clientHeight-list.scrollTop>imBottomThreshold(list)){
-        for(let index=last+1;index<messages.length;index++)if(!old.ids.has(messages[index].id))unread.current.add(messages[index].id);
-      }
-      for(const id of unread.current)if(!ids.has(id))unread.current.delete(id);
-      setNewCount(unread.current.size);
-    }
-    previous.current={noteId,viewKey,ids,last:messages.at(-1)?.id};measure.current();
-  }, [messages,noteId,viewKey]);
-  const jumpToBottom = () => {
-    const list = scroller.current;
-    if (!list) return;
-    list.imScroll?.follow();
-  };
-  return { awayFromBottom: awayFromBottom && messages.length > 0, newCount,jumpToBottom };
-}
-
-function ImJumpToBottom({ viewport }) {
-  if (!viewport.awayFromBottom) return null;
-  return x.jsx('button', { type: 'button', className: 'jump-to-bottom',
-    'aria-label': viewport.newCount?`Scroll to bottom, ${viewport.newCount} new message${viewport.newCount===1?'':'s'}`:'Scroll to bottom', title: viewport.newCount?`${viewport.newCount} new message${viewport.newCount===1?'':'s'} below`:'Scroll to bottom', onClick: viewport.jumpToBottom,
-    children: [x.jsx('svg', { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none',
-      stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round', strokeLinejoin: 'round',
-      'aria-hidden': true, children: x.jsx('path', { d: 'm6 9 6 6 6-6' }) }),viewport.newCount>0&&x.jsx('span',{className:'new-message-count','aria-hidden':true,children:viewport.newCount>99?'99+':viewport.newCount})] });
-}
-
-/* Editing and replying share one composer preview and cancel control. */
-function ImComposerPreview({message,label,cancel,cancelLabel,action,expanded,menu,previewRef}) {
-  const contents=[x.jsx('strong',{children:label}),x.jsx('div',{className:`composer-edit-original${action?' reply-quote-text':''}`,children:imMarkdown.snippet(message)||'Empty message'})];
-  return x.jsxs('div',{ref:previewRef,className:`composer-edit-preview${action?' composer-reply-preview':''}`,onClick:action?event=>{if(event.target===event.currentTarget)action(event)}:undefined,children:[
-    action?x.jsxs('button',{type:'button',className:'composer-edit-context reply-preview-trigger','aria-label':'Reply options','aria-haspopup':'menu','aria-expanded':expanded,onClick:action,children:contents})
-      :x.jsxs('div',{className:'composer-edit-context',children:contents}),
-    x.jsx('button',{type:'button',className:'cancel-edit','aria-label':cancelLabel,onClick:cancel,
-      children:x.jsx('svg',{width:22,height:22,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:2,strokeLinecap:'round','aria-hidden':true,
-        children:x.jsx('path',{d:'m6 6 12 12M18 6 6 18'})})}),menu
-  ]});
-}
-function ImEditPreview({message,cancel}) {
-  return message?x.jsx(ImComposerPreview,{message,label:'Edit message',cancel,cancelLabel:'Cancel editing'}):null;
-}
-
-/* SVG controls use local paths only. Batch tagging adds without removing existing tags. */
-function ImSelectionIcon({kind}) {
-  return x.jsx('svg',{width:26,height:26,viewBox:'0 0 28 28',fill:'none',stroke:'currentColor',strokeWidth:1.8,
-    strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,dangerouslySetInnerHTML:{__html:imSelectionIcons[kind]||''}});
-}
-function ImSelectionToolbar({count,order,messages,settings,selected,pin,save,copy,exportMessages,remove,notice,more,merge}) {
-  const pinState=imSelectedPinState(messages,settings,selected);
-  const [open,setOpen]=dt.useState(false);
-  const [options,setOptions]=dt.useState(false);
-  const panel=dt.useRef(null);
-  dt.useEffect(()=>{if(options)panel.current?.querySelector('[role="menuitem"]:not(:disabled)')?.focus({preventScroll:true});},[options]);
-  dt.useEffect(()=>{
-    if(!open&&!options)return;
-    const outside=e=>{if(!panel.current?.contains(e.target)){setOpen(false);setOptions(false)}};
-    const key=e=>{if(e.key==='Escape'){setOpen(false);setOptions(false)}};
-    window.addEventListener('pointerdown',outside);window.addEventListener('keydown',key);
-    return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',key)};
-  },[open,options]);
-  const add=tag=>{
-    const next=messages.map(message=>selected.has(message.id)&&!message.reactions.includes(tag)
-      ? {...message,reactions:[...message.reactions,tag]}:message);
-    if(next.some((message,i)=>message!==messages[i]))save(next);
-    setOpen(false);
-  };
-  return x.jsxs('div',{className:'selection-toolbar ui-selection-toolbar',ref:panel,children:[
-    x.jsxs('div',{className:'selection-tools selection-actions ui-selection-actions','aria-label':'Selected messages',children:[
-      ...[['tag','Add tags to selected messages',()=>{setOptions(false);setOpen(!open)}],['copy','Copy',copy],
-        ['export','Export',exportMessages],['more','More selection options',()=>{setOpen(false);setOptions(!options)}],['delete','Delete selected messages',remove]].map(([kind,label,action])=>
-        x.jsx('button',{type:'button',className:`selection-action ui-selection-action${kind==='delete'?' selection-delete':''}`,'aria-label':label,title:label,
-          'aria-expanded':kind==='tag'?open:kind==='more'?options:undefined,'aria-haspopup':kind==='more'?'menu':undefined,onClick:action,children:x.jsx(ImSelectionIcon,{kind})},kind))
-    ]}),
-    options&&x.jsxs('div',{className:'selection-more-menu',role:'menu','aria-label':'More selection options',onKeyDown:event=>{
-      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOptions(false);panel.current?.querySelector('[aria-label="More selection options"]')?.focus({preventScroll:true});}
-      if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
-        event.preventDefault();event.stopPropagation();const items=[...event.currentTarget.querySelectorAll('button:not(:disabled)')],index=items.indexOf(document.activeElement);
-        const next=event.key==='Home'?0:event.key==='End'?items.length-1:(index+(event.key==='ArrowUp'?-1:1)+items.length)%items.length;items[next]?.focus();
-      }
-    },children:[
-      x.jsxs('button',{type:'button',role:'menuitem',disabled:!pinState.count,onClick:()=>{setOptions(false);pin()},children:[x.jsx(ImUiIcon,{name:pinState.allPinned?'unpin':'pin'}),x.jsx('span',{children:pinState.allPinned?'Unpin selected':'Pin selected'})]}),
-      x.jsxs('button',{type:'button',role:'menuitem',disabled:count<2,onClick:()=>{setOptions(false);merge()},children:[x.jsx(ImUiIcon,{name:'merge'}),x.jsx('span',{children:'Merge selected'})]}),
-      x.jsxs('button',{type:'button',role:'menuitem',onClick:()=>{setOptions(false);more()},children:[x.jsx(ImUiIcon,{name:'select'}),x.jsx('span',{children:'Clear message statuses…'})]})]}),
-    open&&x.jsxs('section',{className:'selection-tag-panel','aria-label':'Batch add emoji tag',children:[
-      x.jsx('p',{children:`Add a tag to ${count} selected message${count===1?'':'s'}`}),
-      x.jsx('div',{className:'reaction-filter',children:order.map(tag=>x.jsx('button',{type:'button',className:'chip',
-        'aria-label':`Add ${tag} to selected messages`,onClick:()=>add(tag),children:tag},tag))}),
-      !order.length&&x.jsx('p',{children:'No tags available. Add a category in Arrange tags after canceling selection.'})
-    ]}),
-    notice&&x.jsx('div',{className:'selection-copy-notice',role:'status',children:notice})
-  ]});
-}
-function ImSelectionStatus({count,total,cancel,selectAll}) {
-  return x.jsxs('div',{className:'selection-status ui-selection-status',children:[
-    x.jsx('button',{type:'button',className:'selection-all','aria-label':'Select all visible messages',title:'Select all visible messages',onClick:selectAll,
-      children:x.jsxs('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,children:[x.jsx('rect',{x:3,y:3,width:18,height:18,rx:5}),x.jsx('path',{d:'m7 12 3 3 7-7M7 18h10'})]})}),
-    x.jsx('span',{role:'status',children:`${count} / ${total} selected`}),
-    x.jsx('button',{type:'button',className:'selection-cancel','aria-label':'Cancel',title:'Cancel selection',onClick:cancel,children:x.jsx(ImSelectionIcon,{kind:'cancel'})})
-  ]});
-}
-
-/* Keep iOS control holds out of native text selection; editable text stays native. */
-function imUseControlTouchProtection() {
-  dt.useEffect(()=>{
-    const preventControlCallout=event=>{
-      if (!(event.pointerType==='touch'||window.matchMedia('(pointer:coarse)').matches)) return;
-      if(event.target.closest?.('button,[role="button"],.selection-status'))event.preventDefault();
-    };
-    document.addEventListener('contextmenu',preventControlCallout,true);
-    return()=>document.removeEventListener('contextmenu',preventControlCallout,true);
-  },[]);
-}
-
-/* Reserve the whole composer when selection temporarily hides an edit/reply preview. */
-function imCaptureSelectionHeight(composer){
-  if(!composer)return;
-  const style=getComputedStyle(composer);
-  const height=composer.getBoundingClientRect().height-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
-  composer.style.setProperty('--selection-row-height',`${Math.max(46,height)}px`);
-}
-
-/* Outlined menu icons share a fixed column; labels remain the accessible names. */
-function ImContextLabel({kind,label}) {
-  return x.jsxs(x.Fragment,{children:[
-    x.jsx(ImUiIcon,{name:kind==='delete'?'trash':kind}),
-    x.jsx('span',{children:label})
-  ]});
-}
-function ImTrashPane({records, writable, close, change}) {
-  const root = dt.useRef(null), view = dt.useRef(null), latest = dt.useRef(null);
-  latest.current = {close,change};
-  dt.useLayoutEffect(() => {
-    const pane = imCreateTrashView({root:root.current,variant:'im',close:()=>latest.current.close(),
-      change:(action,ids)=>latest.current.change(action,ids)});
-    view.current = pane;
-    pane.focus();
-    return () => pane.destroy();
-  }, []);
-  dt.useLayoutEffect(() => view.current?.update(records,writable), [records,writable]);
-  return x.jsx('section',{ref:root});
-}
-
-/* Reply controls use the common reply-record helpers. */
-function ImReplyIcon({kind}){
-  const paths={show:'M5 20 2 22l1-5a10 10 0 1 1 4 4M7 12h11m-5-5 5 5-5 5',
-    another:'M3 3h7v7H3ZM14 14h7v7h-7ZM14 4h3a3 3 0 0 1 3 3v3m-3-3 3 3 3-3M10 20H7a3 3 0 0 1-3-3v-3m-3 3 3-3 3 3',
-    delete:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'};
-  return x.jsx('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:'false',children:x.jsx('path',{d:paths[kind]})});
-}
-function ImReplyPreview({reply,cancel,show,exportReply}){
-  const [open,setOpen]=dt.useState(false),[anchorX,setAnchorX]=dt.useState(0),[left,setLeft]=dt.useState(8),root=dt.useRef(null),menuRef=dt.useRef(null);
-  dt.useLayoutEffect(()=>{
-    if(!open)return;
-    const place=()=>{
-      const panel=menuRef.current,container=root.current;if(!panel||!container)return;
-      const viewport=window.visualViewport,width=panel.getBoundingClientRect().width;
-      const minimum=(viewport?.offsetLeft||0)+8,maximum=minimum+(viewport?.width||window.innerWidth)-16-width;
-      const next=Math.max(minimum,Math.min(anchorX-width/2,maximum))-container.getBoundingClientRect().left;
-      setLeft(current=>Math.abs(current-next)>.5?next:current);
-    };
-    place();window.addEventListener('resize',place);window.visualViewport?.addEventListener('resize',place);
-    return()=>{window.removeEventListener('resize',place);window.visualViewport?.removeEventListener('resize',place)};
-  },[open,anchorX]);
-  dt.useEffect(()=>{
-    const outside=event=>{if(!root.current?.contains(event.target))setOpen(false)};
-    const key=event=>{if(event.key==='Escape'&&open){event.preventDefault();event.stopPropagation();setOpen(false)}};
-    window.addEventListener('pointerdown',outside);window.addEventListener('keydown',key,true);
-    return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',key,true)};
-  },[open]);
-  const menu=open&&x.jsx('div',{ref:menuRef,style:{left},className:'reply-options',role:'menu','aria-label':'Reply options',children:[
-    ['show','Show in Chat',show],['another','Reply in Another Chat',()=>exportReply(reply)],['delete','Do Not Reply',cancel]
-  ].map(([kind,label,action])=>x.jsxs('button',{type:'button',role:'menuitem',onClick:()=>{setOpen(false);action()},children:[x.jsx(ImReplyIcon,{kind}),x.jsx('span',{children:label})]},kind))});
-  return x.jsx(ImComposerPreview,{message:reply,label:'Reply to message',cancel,cancelLabel:'Cancel reply',action:event=>{const rect=event.currentTarget.getBoundingClientRect();setAnchorX(event.detail?event.clientX:(rect.left+rect.right)/2);setOpen(!open)},expanded:open,menu,previewRef:root});
-}
-function ImBubbleQuote({reply,show,selecting}){
-  return x.jsxs('button',{type:'button',className:'bubble-reply-quote','aria-label':'Show quoted message in chat',tabIndex:selecting?-1:0,
-    onClick:event=>{if(selecting)return;event.stopPropagation();show(reply)},children:[x.jsx('span',{children:imMarkdown.snippet(reply)||'Empty message'})]});
-}
-function imUseReplyHighlight(noteId){
-  const [id,setId]=dt.useState(null),timer=dt.useRef(0);
-  dt.useEffect(()=>{setId(null);return()=>clearTimeout(timer.current)},[noteId]);
-  return {id,show:value=>{clearTimeout(timer.current);setId(value);timer.current=setTimeout(()=>setId(null),2200)}};
-}
-function imShowReply({reply,messages,noteId,scroller,composer,clearFilters,notice,highlight}){
-  const message=imReplyTarget(messages,reply,noteId);
-  if(!message){notice('The original message is not available in this note. The quoted text is preserved.');return;}
-  const list=scroller.current;
-  const locate=()=>{
-    const bubble=[...list.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===message.id);
-    if(!bubble)return;
-    const shell=list.closest('.editor-shell'),controls=shell.querySelector('.message-tools');
-    const bounds=list.getBoundingClientRect(),rect=bubble.getBoundingClientRect();
-    const top=Math.max(bounds.top,controls?.getBoundingClientRect().bottom||bounds.top)+10;
-    const bottom=Math.min(bounds.bottom,composer.current?.getBoundingClientRect().top||bounds.bottom)-10;
-    if(rect.top<top||rect.bottom>bottom){
-      const center=(top+bottom)/2;
-      list.scrollTo({top:list.scrollTop+(rect.height>bottom-top?rect.top-top:(rect.top+rect.bottom)/2-center),behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-    }
-    highlight(message.id);
-  };
-  // Remove filters only if they currently hide the destination.
-  const reveal=()=>{if(list.imVirtual?.has(message.id))list.imVirtual.reveal(message.id,locate);else locate();};
-  if(list.imVirtual?.has(message.id)) {
-    if([...list.querySelectorAll('[data-message-id]')].some(node=>node.dataset.messageId===message.id))locate();else reveal();
-  } else {clearFilters();requestAnimationFrame(()=>requestAnimationFrame(reveal));}
-}
-
-/* Untagged is a filter, never a message reaction. */
-function ImUntaggedIcon(){return x.jsxs('svg',{className:'untagged-icon',width:20,height:20,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,children:[x.jsx('path',{d:'M4 9V5a2 2 0 0 1 2-2h8l7 7a2 2 0 0 1 0 3l-7 7a2 2 0 0 1-3 0l-4-4M3 3l18 18'}),x.jsx('circle',{cx:10,cy:7,r:1})]})}
-function imPinIds(settings){return [...new Set((Array.isArray(settings.pinnedMessageIds)?settings.pinnedMessageIds:settings.pinnedMessageId?[settings.pinnedMessageId]:[]).filter(id=>typeof id==='string'))]}
-function imPinSettings(settings,messages){const next={...settings};const ids=imPinIds(settings).filter(id=>!messages||messages.some(message=>message.id===id));delete next.pinnedMessageId;if(ids.length)next.pinnedMessageIds=ids;else delete next.pinnedMessageIds;return next}
-/* One upright pushpin path, its slashed counterpart, and the matching list control. */
-function ImPinIcon({list=false,unpin=false,filled=false}){
- const pin='M6 3h14c1 0 1.4 1 .7 1.7L17 8v4l3.7 3.3c.7.7.3 1.7-.7 1.7H6c-1 0-1.4-1-.7-1.7L9 12V8L5.3 4.7C4.6 4 5 3 6 3ZM13 17v6';
- return x.jsxs('svg',{width:24,height:24,viewBox:'0 0 26 26',fill:filled?'currentColor':'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,children:[
-  list&&x.jsx('path',{d:'M2 9h6M2 14h6M2 19h8'}),
-  x.jsx('g',{transform:list?'translate(6 1) scale(.9)':undefined,children:x.jsx('path',{d:pin})}),
-  unpin&&x.jsx('path',{d:'M4 3 23 22',strokeWidth:2.1})]})
-}
-
-
-function ImPinnedPreview({messages,show,openList}){
- const [index,setIndex]=dt.useState(0);const current=Math.min(index,messages.length-1),message=messages[current];
- dt.useEffect(()=>{setIndex(i=>Math.max(0,Math.min(i,messages.length-1)))},[messages.length]);
- if(!message)return null;
- const cycle=()=>{const next=(current+1)%messages.length;setIndex(next);show(messages[next])};
- return x.jsxs('div',{className:'pinned-preview pinned-carousel',onClick:event=>{if(event.target===event.currentTarget)cycle()},children:[
-  x.jsxs('button',{type:'button','aria-label':'Show pinned message',onClick:cycle,children:[
-   x.jsx('span',{className:'pin-segments','aria-hidden':true,children:messages.map((item,i)=>x.jsx('i',{className:i===current?'active':'',style:{opacity:i===current?1:.25}},item.id))}),
-   x.jsxs('span',{className:'pin-summary',children:[x.jsx('span',{children:imMarkdown.snippet(message)})]})]}),
-  x.jsx('button',{type:'button',className:'pin-list-button','aria-label':`Show all ${messages.length} pinned message${messages.length===1?'':'s'}`,onClick:openList,children:x.jsx(ImPinIcon,{list:true})})]})
-}
-function ImPinnedHeader({count,back,unpinAll}){
- const [open,setOpen]=dt.useState(false),root=dt.useRef(null);
- dt.useEffect(()=>{if(!open)return;const close=event=>{if(!root.current?.contains(event.target))setOpen(false)};window.addEventListener('pointerdown',close);return()=>window.removeEventListener('pointerdown',close)},[open]);
- return x.jsxs('div',{ref:root,className:'pinned-list-header',children:[x.jsx('button',{type:'button','aria-label':'Back to all messages',onClick:back,children:x.jsx('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:2,'aria-hidden':true,children:x.jsx('path',{d:'m6 6 12 12M18 6 6 18'})})}),
- x.jsx('strong',{children:`${count} Pinned Message${count===1?'':'s'}`}),
- x.jsx('button',{type:'button','aria-label':'Pinned message options','aria-expanded':open,onClick:()=>setOpen(!open),children:x.jsx('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'currentColor','aria-hidden':true,children:[5,12,19].map(cx=>x.jsx('circle',{cx,cy:12,r:1.5},cx))})}),
- open&&x.jsx('div',{className:'pin-options',children:x.jsx('button',{type:'button',onClick:()=>{setOpen(false);unpinAll()},children:[x.jsx(ImPinIcon,{unpin:true}),x.jsx('span',{children:'Unpin all messages'})]})})]})
-}
-function ImUnpinAll({unpinAll}){return x.jsxs('button',{type:'button',className:'unpin-all','aria-label':'Unpin all messages',onClick:unpinAll,children:[x.jsx(ImPinIcon,{unpin:true}),'Unpin All Messages']})}
-
-/* Two native sibling buttons keep cancel and change-filter actions independent. */
-function ImFilterIndicator({tag,open,change,clear}){
- const icon=tag===imUntagged?x.jsx(ImToolbarIcon,{name:'untagged'}):tag?x.jsx('span',{className:'filter-emoji',children:tag}):x.jsx(ImToolbarIcon,{name:'searchOnly'});
- return x.jsxs('div',{className:'filter-status ui-filter-pill',role:'group','aria-label':'Message filter',children:[
-  x.jsx('button',{type:'button',className:'filter-change ui-filter-change','aria-label':'Change filters','aria-expanded':open,'aria-controls':'search-tags-panel',title:'Change filters',onClick:change,children:x.jsxs('span',{className:'filter-icon-wrap ui-filter-symbol',children:[icon,x.jsx('span',{className:'filter-check ui-filter-check','aria-hidden':true,children:x.jsx(ImToolbarIcon,{name:'check'})})]})}),
-  x.jsx('button',{type:'button',className:'filter-clear ui-filter-clear','aria-label':'Clear all filters',title:'Clear filtering',onClick:event=>{event.stopPropagation();clear()},children:x.jsx(ImToolbarIcon,{name:'cancel'})})
- ]});
-}
-
-function ImEmojiReplacement({from,to,count,change,save,cancel}){
- return x.jsxs('form',{className:'emoji-replacement',onSubmit:event=>{event.preventDefault();save()},children:[
-  x.jsxs('label',{children:['Replace ',from,' with',x.jsx(ImPrivateInput,{'aria-label':'Replacement emoji',value:to,maxLength:12,onChange:event=>change(event.target.value),onFocus:event=>event.currentTarget.select(),autoFocus:true})]}),
-  x.jsx('p',{children:`Updates the tag on ${count} message${count===1?'':'s'} in this note. Message text and other tags stay unchanged.`}),
-  x.jsxs('div',{children:[x.jsx('button',{type:'submit',disabled:!to.trim(),children:'Save emoji change'}),x.jsx('button',{type:'button',onClick:cancel,children:'Cancel emoji change'})]})
- ]});
-}
-
-/* Draw a measured window of immutable message records. All records stay in the note. */
-function ImVirtualMessages({messages,scroller,render,revision,scale=1,paragraphSpacing='medium',selecting=false}) {
-  const indexAt=(offsets,y)=>{
-    let low=0,high=offsets.length-1;
-    while(low<high){const middle=(low+high+1)>>1;if(offsets[middle]<=y)low=middle;else high=middle-1;}
-    return Math.min(low,Math.max(0,offsets.length-2));
-  };
-  const measurements=dt.useRef(new Map()),modelRef=dt.useRef(null),anchor=dt.useRef(null);
-  const capture=(current,node,bottom,appended=false)=>{
-    const top=parseFloat(getComputedStyle(node).paddingTop)||0;
-    const visible=indexAt(current.offsets,Math.max(0,node.scrollTop-top));
-    return {id:current.messages[visible]?.id,offset:node.scrollTop-top-current.offsets[visible],bottom,appended};
-  };
-  const frame=dt.useRef(0),observer=dt.useRef(null),renderRef=dt.useRef(render);
-  const scrollingUntil=dt.useRef(0),settleTimer=dt.useRef(0),pendingMeasure=dt.useRef(false),touchScrolling=dt.useRef(false);
-  renderRef.current=render;
-  const [view,setView]=dt.useState({top:0,height:800,width:390}),[measured,setMeasured]=dt.useState(0);
-  const layout=`${view.width}:${scale}:${paragraphSpacing}`;
-  const model=dt.useMemo(()=>{
-    const offsets=[0],indices=new Map();
-    const chars=Math.max(12,Math.floor((view.width*.82-32)/(8.5*scale)));
-    messages.forEach((message,index)=>{
-      indices.set(message.id,index);
-      const saved=measurements.current.get(message.id),previous=messages[index-1];
-      let height;
-      if(saved?.message===message && saved.previous===previous && saved.layout===layout)height=saved.height;
-      else {
-        const lines=message.text.split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/chars)),0);
-        const day=!previous||messageDayKey(previous.createdAt)!==messageDayKey(message.createdAt);
-        height=Math.max(44,lines*23*scale+28+(message.reactions.length?18:0)+(message.replyTo?55:0)+(imFormat.isImported(message)?18:0)+(day?(previous?66:49):0));
-      }
-      offsets.push(offsets[index]+height);
-    });
-    if(modelRef.current?.messages!==messages)for(const [id,saved] of measurements.current){
-      const index=indices.get(id);
-      if(index===undefined||saved.message!==messages[index]||saved.previous!==messages[index-1])measurements.current.delete(id);
-    }
-    return {messages,offsets,indices,layout};
-  },[messages,layout,measured]);
-  const previousModel=modelRef.current,node=scroller.current;
-  if(previousModel && previousModel!==model && node && !anchor.current){
-    const appended=messages.length>previousModel.messages.length&&previousModel.messages.every((message,index)=>message.id===messages[index].id);
-    anchor.current=capture(previousModel,node,node.imScroll?.following||node.scrollHeight-node.clientHeight-node.scrollTop<=imBottomThreshold(node),appended);
-  }
-  modelRef.current=model;
-  const list=scroller.current,padding=list?parseFloat(getComputedStyle(list).paddingTop)||0:0;
-  const start=indexAt(model.offsets,Math.max(0,view.top-padding-view.height));
-  const end=Math.min(messages.length,indexAt(model.offsets,view.top-padding+view.height*2)+1);
-  const update=()=>{
-    const node=scroller.current;if(!node)return;
-    const next={top:node.scrollTop,height:node.clientHeight,width:node.clientWidth};
-    setView(old=>old.top===next.top&&old.height===next.height&&old.width===next.width?old:next);
-  };
-  const measure=entries=>{
-    const node=scroller.current,current=modelRef.current;if(!node||!current)return;
-    let changed=false;
-    for(const entry of entries){
-      const id=entry.target.dataset.virtualMessage,index=current.indices.get(id);
-      if(index===undefined)continue;
-      const height=entry.borderBoxSize?.[0]?.blockSize??entry.target.getBoundingClientRect().height;
-      const saved=measurements.current.get(id);
-      if(height>0 && (!saved||Math.abs(saved.height-height)>.5||saved.message!==current.messages[index]||saved.previous!==current.messages[index-1]||saved.layout!==current.layout)){
-        measurements.current.set(id,{message:current.messages[index],previous:current.messages[index-1],layout:current.layout,height});changed=true;
-      }
-    }
-    if(changed){
-      pendingMeasure.current=true;
-      if(performance.now()>=scrollingUntil.current)flushMeasurements();
-    }
-  };
-  const flushMeasurements=()=>{
-    if(!pendingMeasure.current)return;
-    const node=scroller.current,current=modelRef.current;if(!node||!current)return;
-    pendingMeasure.current=false;
-    // Capture the current reading position after inertia, not the position
-    // where a newly mounted row was first measured during the swipe.
-    if(!anchor.current)anchor.current=capture(current,node,node.imScroll?.following||node.scrollHeight-node.clientHeight-node.scrollTop<=imBottomThreshold(node));
-    setMeasured(value=>value+1);
-  };
-  dt.useLayoutEffect(()=>{
-    const node=scroller.current;if(!node)return;
-    const schedule=()=>{cancelAnimationFrame(frame.current);frame.current=requestAnimationFrame(update)};
-    const scrolling=()=>{
-      if(touchScrolling.current){
-        scrollingUntil.current=performance.now()+180;
-        clearTimeout(settleTimer.current);
-        settleTimer.current=setTimeout(()=>{touchScrolling.current=false;scrollingUntil.current=0;flushMeasurements();},180);
-      }
-      schedule();
-    };
-    const sizes=new ResizeObserver(schedule);sizes.observe(node);
-    observer.current=new ResizeObserver(measure);
-    node.querySelectorAll('[data-virtual-message]').forEach(row=>observer.current.observe(row));
-    const touch=()=>{touchScrolling.current=true;},endTouch=()=>{if(performance.now()>=scrollingUntil.current)touchScrolling.current=false;};
-    node.addEventListener('touchstart',touch,{passive:true});node.addEventListener('touchmove',touch,{passive:true});node.addEventListener('touchend',endTouch,{passive:true});node.addEventListener('touchcancel',endTouch,{passive:true});
-    node.addEventListener('scroll',scrolling,{passive:true});update();
-    return()=>{cancelAnimationFrame(frame.current);clearTimeout(settleTimer.current);sizes.disconnect();observer.current.disconnect();node.removeEventListener('scroll',scrolling);node.removeEventListener('touchstart',touch);node.removeEventListener('touchmove',touch);node.removeEventListener('touchend',endTouch);node.removeEventListener('touchcancel',endTouch);delete node.imVirtual;};
-  },[]);
-  dt.useLayoutEffect(()=>{
-    const node=scroller.current;if(!node)return;
-    const saved=anchor.current;anchor.current=null;
-    if(saved){
-      // Assigning an unchanged scrollTop can interrupt native iOS momentum.
-      // Keep measured anchoring, but only reposition when it actually moves.
-      const position=top=>{const bounded=Math.max(0,Math.min(top,node.scrollHeight-node.clientHeight));if(Math.abs(node.scrollTop-bounded)>.5)node.scrollTop=bounded;};
-      if(saved.bottom){
-        if(!node.imScroll?.following){if(saved.appended&&node.imScroll)node.imScroll.follow();else position(node.scrollHeight);}
-      }
-      else if(model.indices.has(saved.id))position((parseFloat(getComputedStyle(node).paddingTop)||0)+model.offsets[model.indices.get(saved.id)]+saved.offset);
-    }
-    node.imVirtual={
-      has:id=>modelRef.current.indices.has(id),
-      releaseFollow:()=>{
-        if(!anchor.current?.bottom)return;
-        anchor.current=capture(modelRef.current,node,false);
-      },
-      reveal:(id,ready)=>{
-        const current=modelRef.current,index=current.indices.get(id);if(index===undefined)return false;
-        // An explicit jump supersedes a pending measurement anchor.
-        anchor.current=null;
-        node.imScroll?.cancel();
-        const top=parseFloat(getComputedStyle(node).paddingTop)||0;
-        node.scrollTop=Math.max(0,top+current.offsets[index]-node.clientHeight/2+(current.offsets[index+1]-current.offsets[index])/2);
-        update();
-        let attempts=0;
-        const locate=()=>{
-          if(!node.isConnected)return;
-          if([...node.querySelectorAll('[data-message-id]')].some(row=>row.dataset.messageId===id))ready();
-          else if(++attempts<10)requestAnimationFrame(locate);
-        };
-        requestAnimationFrame(()=>requestAnimationFrame(locate));return true;
-      }
-    };
-    update();
-  },[model]);
-  dt.useLayoutEffect(()=>{
-    const active=observer.current;if(!active)return;
-    active.disconnect();scroller.current?.querySelectorAll('[data-virtual-message]').forEach(row=>active.observe(row));
-  },[start,end,revision,messages]);
-  const rows=dt.useMemo(()=>messages.slice(start,end).map((message,offset)=>
-    x.jsx('div',{className:'virtual-message', 'data-virtual-message':message.id,children:renderRef.current(message,start+offset)},message.id)
-  ),[messages,start,end,revision]);
-  return x.jsxs(x.Fragment,{children:[
-    x.jsx('div',{'aria-hidden':true,className:'virtual-spacer',style:{height:model.offsets[start]}}),
-    ...rows,
-    x.jsx('div',{'aria-hidden':true,className:'virtual-spacer',style:{height:model.offsets[messages.length]-model.offsets[end]}})
-  ]});
-}
-
-function imUseStatusClear({noteRef,messages,save,notify}){
-  const [dialog,setDialog]=dt.useState(null);
-  const uuid=noteRef.current?.uuid;
-  dt.useEffect(()=>setDialog(null),[uuid]);
-  return {dialog,messages,close:()=>setDialog(null),
-    open:ids=>setDialog({uuid,ids:ids?new Set(ids):null}),
-    apply:async flags=>{
-      if(!dialog||noteRef.current?.uuid!==dialog.uuid)return false;
-      const targets=messages.filter(message=>!dialog.ids||dialog.ids.has(message.id));
-      const scope=dialog.ids?`${targets.length} selected message${targets.length===1?"":"s"}`:`all ${targets.length} messages in this note`;
-      if(!window.confirm(`Clear ${flags.map(flag=>imClearableStatuses[flag]).join(', ')} from ${scope}?\n\n${imStatusClearHelp(flags)}`))return false;
-      const pending=save(imClearStatuses(messages,flags,dialog.ids));
-      if(!pending)throw new Error('Saving is paused.');
-      await pending;
-      if(noteRef.current?.uuid===dialog.uuid){setDialog(null);notify('Message statuses cleared.');}
-      return true;
-    }};
-}
-function ImClearStatusDialog({controller}){
-  const [flags,setFlags]=dt.useState([]),[busy,setBusy]=dt.useState(false),[error,setError]=dt.useState('');
-  const root=dt.useRef(null),{dialog,messages}=controller;
-  dt.useEffect(()=>{
-    const previous=document.activeElement;root.current?.querySelector('input')?.focus();
-    return()=>previous?.isConnected&&previous.focus({preventScroll:true});
-  },[]);
-  const count=messages.filter(message=>!dialog.ids||dialog.ids.has(message.id)).length;
-  return x.jsx('div',{className:'transfer-backdrop',onPointerDown:event=>{if(event.target===event.currentTarget&&!busy)controller.close();},children:
-    x.jsxs('section',{ref:root,className:'transfer-dialog status-clear-dialog',role:'dialog','aria-modal':true,'aria-labelledby':'status-clear-title',onKeyDown:event=>{
-      event.stopPropagation();
-      if(event.key==='Escape'&&!busy){event.preventDefault();controller.close();}
-      if(event.key==='Tab'){
-        const controls=[...root.current.querySelectorAll('input:not(:disabled),button:not(:disabled)')],first=controls[0],last=controls.at(-1);
-        if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-        else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
-      }
-    },children:[
-      x.jsx('h2',{id:'status-clear-title',children:'Clear message statuses'}),
-      x.jsx('p',{children:dialog.ids?`${count} selected message${count===1?"":"s"}`:`All ${count} messages in this note, including messages hidden by filters.`}),
-      x.jsx('div',{className:'status-clear-options',children:Object.entries(imClearableStatuses).map(([flag,label])=>x.jsxs('label',{children:[
-        x.jsx(ImPrivateInput,{type:'checkbox',checked:flags.includes(flag),disabled:busy,onChange:event=>setFlags(old=>event.target.checked?[...old,flag]:old.filter(value=>value!==flag))}),label
-      ]},flag))}),
-      x.jsx('p',{children:imStatusClearHelp(flags)}),
-      error&&x.jsx('p',{role:'alert',children:error}),
-      x.jsxs('div',{className:'transfer-actions',children:[
-        x.jsx('button',{type:'button',disabled:busy,onClick:controller.close,children:'Cancel'}),
-        x.jsx('button',{type:'button',disabled:busy||!flags.length||!count,onClick:async()=>{
-          setBusy(true);setError('');try{await controller.apply(flags);}catch{setError('Saving was not confirmed. Keep this note open and use Retry save.');}finally{setBusy(false);}
-        },children:busy?'Saving…':'Clear selected statuses'})
-      ]})
-    ]})});
-}
-
-/* Merge immutable records in note order. Text is stored once; source metadata keeps reply destinations. */
-function imMergeSelected(messages,settings,selected){
-  const sources=messages.filter(message=>selected.has(message.id));
-  if(sources.length<2)throw new Error('Select at least two messages to merge.');
-  const first=sources[0],merged=imFormat.mergeContent(sources);
-  const result=messages.flatMap(message=>message.id===first.id?[merged]:selected.has(message.id)?[]:[message]);
-  const pins=imPinIds(settings).map(id=>selected.has(id)?first.id:id);
-  return {messages:result,settings:imPinSettings({...settings,pinnedMessageIds:[...new Set(pins)]},result),id:first.id};
-}
-
-function imMessagesByDay(messages){
-  const days=new Map();
-  for(const message of messages){const day=messageDayKey(message.createdAt);if(!days.has(day))days.set(day,[]);days.get(day).push(message.id);}
-  return days;
-}
-function ImDayDivider({label,ids,selected,select,continuation}){
-  const checked=ids.every(id=>selected.has(id));
-  return x.jsx('div',{className:`day-divider${continuation?' day-break':''}`,children:
-    x.jsxs('button',{type:'button',className:'day-select','aria-label':`${checked?'Unselect':'Select'} all messages from ${label}`,
-      'aria-pressed':checked,title:`${checked?'Unselect':'Select'} this day`,onClick:select,children:[
-        x.jsx('span',{children:label}),x.jsxs('svg',{width:16,height:16,viewBox:'0 0 20 20',fill:'none',stroke:'currentColor',strokeWidth:1.6,'aria-hidden':true,children:[
-          x.jsx('circle',{cx:10,cy:10,r:8}),checked?x.jsx('path',{d:'m6 10 3 3 5-6'}):x.jsx('path',{d:'M6 10h8M10 6v8'})]})]})});
-}
-
-function imUseMessageMerge({noteRef,selected,save,select,notify}){
-  const [dialog,setDialog]=dt.useState(null),uuid=noteRef.current?.uuid;
-  dt.useEffect(()=>setDialog(null),[uuid]);
-  return {dialog,close:()=>setDialog(null),open:()=>{
-    const sources=imFormat.readMessages(noteRef.current).filter(message=>selected.has(message.id));
-    if(sources.length>1)setDialog({uuid,sources,text:imFormat.mergeText(sources)});
-  },apply:async()=>{
-    if(!dialog||noteRef.current?.uuid!==dialog.uuid)throw new Error('The active note changed.');
-    const note=noteRef.current,messages=imFormat.readMessages(note),ids=new Set(dialog.sources.map(message=>message.id));
-    const current=messages.filter(message=>ids.has(message.id));
-    if(JSON.stringify(current)!==JSON.stringify(dialog.sources))throw new Error('These messages changed. Close this preview and select them again.');
-    const result=imMergeSelected(messages,imFormat.readSettings(note),ids);
-    const pending=save(result.messages,result.settings);
-    if(!pending)throw new Error('Saving is paused. Your original messages have been kept.');
-    // Once the combined record exists, retain that selection even if the host rejects the save.
-    // The normal save warning and Retry save keep the exact combined text available.
-    select(new Set([result.id]));
-    try{await pending;}catch{throw new Error('Saving was not confirmed. The combined text is still here. Keep this note open and use Retry save.');}
-    if(noteRef.current?.uuid===dialog.uuid){setDialog(null);notify(`${dialog.sources.length} messages merged.`);}
-  }};
-}
-function ImMergeDialog({controller}){
-  const [busy,setBusy]=dt.useState(false),[error,setError]=dt.useState(''),root=dt.useRef(null);
-  dt.useEffect(()=>{const previous=document.activeElement;root.current?.querySelector('button')?.focus();return()=>previous?.isConnected&&previous.focus({preventScroll:true});},[]);
-  return x.jsx('div',{className:'transfer-backdrop',onPointerDown:event=>{if(event.target===event.currentTarget&&!busy)controller.close();},children:
-    x.jsxs('section',{ref:root,className:'transfer-dialog merge-dialog',role:'dialog','aria-modal':true,'aria-labelledby':'merge-title',onKeyDown:event=>{
-      event.stopPropagation();if(event.key==='Escape'&&!busy){event.preventDefault();controller.close();}
-      if(event.key==='Tab'){const buttons=[...root.current.querySelectorAll('button:not(:disabled),[tabindex="0"]')],first=buttons[0],last=buttons.at(-1);
-        if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}
-    },children:[
-      x.jsx('h2',{id:'merge-title',children:`Merge ${controller.dialog.sources.length} messages?`}),
-      x.jsx('p',{children:'Combine the text in note order and keep the first message’s position and date. Tags and pins are combined. Copied and Exported reset. Saved quotes stay visible, and links to the other selected messages may stop jumping.'}),
-      x.jsx('div',{className:'merge-preview',tabIndex:0,'aria-label':'Combined message preview',children:controller.dialog.text}),
-      error&&x.jsx('p',{role:'alert',children:error}),
-      x.jsxs('div',{className:'transfer-actions',children:[
-        x.jsx('button',{type:'button',disabled:busy,onClick:controller.close,children:'Cancel'}),
-        x.jsx('button',{type:'button',disabled:busy||!!error,onClick:async()=>{setBusy(true);try{await controller.apply();}catch(reason){setError(reason.message);}finally{setBusy(false);}},children:busy?'Merging…':'Merge selected'})]})]})});
-}
-
-/* Selection IDs use Standard Notes' encrypted UserPrefs through the existing bridge.
- * The host does not acknowledge successful preference writes. Legacy local entries
- * are removed only after a subsequent registration reads the saved value back.
+/* A small implementation of the public Standard Notes component protocol.
+ * Only current-note streaming, acknowledged saves and component preferences are
+ * used by Mosaic. No remote theme loading or application dependency is needed.
  */
-const imSelectionPreferenceKey='imStyleSelectionV1';
-const imLegacySelectionPrefix='im-style-editor.next.selection.v1:';
-const imSelectionPreferences={bridge:null,notes:Object.create(null),legacy:new Set(),legacyBlocked:false,error:'',queued:false,listeners:new Set(),revision:0,ready:false};
-function imReadLegacySelection(uuid){
-  const state=imSelectionPreferences;
-  if(state.legacyBlocked)return undefined;
-  try{return localStorage.getItem(imLegacySelectionPrefix+uuid);}
-  // Legacy storage is optional. Denied access is not an encrypted-save failure.
-  // Undefined means unavailable, distinct from a verified absent entry (null).
-  catch{state.legacyBlocked=true;return undefined;}
-}
-function imSelectionValue(value){
-  if(!value||!Array.isArray(value.ids)||!value.ids.every(id=>imFormat.validId(id)))throw new Error('Invalid selection preference');
-  return {ids:[...new Set(value.ids)],...(Number.isFinite(value.height)&&value.height>=46?{height:value.height}:{})};
-}
-function imSelectionNotice(){
-  return imSelectionPreferences.error||(imSelectionPreferences.legacy.size?'Selection privacy migration is awaiting verification. Reopen the editor after Standard Notes saves; verified local entries will then be removed.':'');
-}
-function imSelectionNotify(){for(const listener of imSelectionPreferences.listeners)listener(imSelectionNotice());}
-function imSelectionFailure(){imSelectionPreferences.error='Could not confirm saving selection preferences. Retry selection saving. No new selection data was written to browser storage.';imSelectionNotify();}
-function imSaveSelectionPreferences(){
-  const state=imSelectionPreferences;if(state.queued)return;
-  state.queued=true;
-  queueMicrotask(()=>{
-    state.queued=false;
-    if(!state.bridge||!state.ready){imSelectionFailure();return;}
-    const revision=state.revision;
-    try{
-      const notes=JSON.parse(JSON.stringify(state.notes));
-      const data={...state.bridge.component.data,[imSelectionPreferenceKey]:{version:1,notes}};
-      state.bridge.component.data=data;
-      state.error='';
-      state.bridge.postMessage('set-component-data',{componentData:data},imPreferenceReply('selection',reply=>{
-        if(reply?.error&&state.revision===revision)imSelectionFailure();
-      }));
-      imSelectionNotify();
-    }catch{imSelectionFailure();}
-  });
-}
-function imInitializeSelectionPreferences(bridge){
-  const state=imSelectionPreferences;state.bridge=bridge;state.ready=false;
-  try{
-    const saved=bridge.getComponentDataValueForKey(imSelectionPreferenceKey);
-    if(saved!==undefined&&(saved?.version!==1||!saved.notes||typeof saved.notes!=='object'||Array.isArray(saved.notes)))throw new Error('Invalid saved selection preferences');
-    const notes=Object.create(null);
-    for(const [uuid,value] of Object.entries(saved?.notes||{}))notes[uuid]=imSelectionValue(value);
-    state.notes=notes;state.legacy.clear();state.ready=true;state.error='';
-    let cleanup=false;
-    for(const [uuid,normalized] of Object.entries(notes)){
-      // This is a fresh host registration, not the SDK's locally updated copy.
-      const old=imReadLegacySelection(uuid);let removed=old===null;
-      if(old!==undefined&&old!==null)try{
-        const key=imLegacySelectionPrefix+uuid;
-        localStorage.removeItem(key);if(localStorage.getItem(key)!==null)throw new Error('Local removal failed');removed=true;
-      }catch{state.legacy.add(uuid);state.error='Old local selection data could not be removed. Standard Notes preferences were read, but local cleanup is incomplete.';}
-      // Keep cancellation tombstones when storage cannot be checked, so a
-      // cancelled legacy selection cannot return if access becomes available.
-      if(!normalized.ids.length&&removed){delete state.notes[uuid];cleanup=true;}
-    }
-    if(cleanup)imSaveSelectionPreferences();
-  }catch{imSelectionFailure();}
-  imSelectionNotify();
-}
-function imRememberSelection(uuid,ids,composer){
-  const state=imSelectionPreferences;
-  const height=parseFloat(composer?.style.getPropertyValue('--selection-row-height'));
-  if(ids.size||state.legacy.has(uuid)||(state.legacyBlocked&&Object.hasOwn(state.notes,uuid)))state.notes[uuid]={ids:[...ids],...(Number.isFinite(height)&&height>=46?{height}:{})};
-  else delete state.notes[uuid];
-  state.revision++;imSaveSelectionPreferences();
-}
-function imRestoreSelection(uuid,messages,composer){
-  const state=imSelectionPreferences;let value=state.notes[uuid];
-  if(!Object.hasOwn(state.notes,uuid)){
-    try{
-      const old=imReadLegacySelection(uuid);
-      if(old!==undefined&&old!==null){
-        value=imSelectionValue(JSON.parse(old));state.legacy.add(uuid);
-        const valid=new Set(messages.map(message=>message.id));
-        // Migrate only a note supplied by the host, not unknown notes from local storage.
-        if(messages.length||!value.ids.length){state.notes[uuid]={...value,ids:value.ids.filter(id=>valid.has(id))};value=state.notes[uuid];state.revision++;imSaveSelectionPreferences();}
-        imSelectionNotify();
-      }
-    }catch{imSelectionFailure();}
+class MosaicRelay {
+  constructor({targetWindow,onReady}) {
+    this.window=targetWindow;this.onReady=onReady;
+    this.component={data:{}};this.sentMessages=[];this.messageQueue=[];
+    this.seen=new WeakSet();this.preferenceCallback=null;
+    this.messageHandler=event=>this.receive(event);
+    targetWindow.addEventListener('message',this.messageHandler);
+    targetWindow.document.addEventListener('message',this.messageHandler);
+    // The host uses these to coordinate focus and application shortcuts. Never
+    // forward ordinary typed keys; their text belongs only in the saved note.
+    this.clickHandler=()=>this.postMessage('click',{});
+    this.keyHandler=event=>{
+      const modifier=event.ctrlKey?'Control':event.shiftKey?'Shift':event.metaKey?'Meta':null;
+      const key=event.type==='keyup'&&['Control','Shift','Meta'].includes(event.key)?event.key:modifier;
+      if(key)this.postMessage(event.type==='keyup'?'key-up':'key-down',{keyboardModifier:key});
+    };
+    targetWindow.addEventListener('click',this.clickHandler);
+    targetWindow.addEventListener('keydown',this.keyHandler);
+    targetWindow.addEventListener('keyup',this.keyHandler);
   }
-  const valid=new Set(messages.map(message=>message.id));
-  const ids=new Set((value?.ids||[]).filter(id=>valid.has(id)));
-  if(ids.size&&Number.isFinite(value?.height)&&value.height>=46)composer?.style.setProperty('--selection-row-height',value.height+'px');
-  return ids;
-}
-function ImSelectionPreferenceNotice(){
-  const [notice,setNotice]=dt.useState(imSelectionNotice);
-  dt.useEffect(()=>{imSelectionPreferences.listeners.add(setNotice);setNotice(imSelectionNotice());return()=>imSelectionPreferences.listeners.delete(setNotice);},[]);
-  if(!notice)return null;
-  return x.jsxs('div',{className:'save-notice',role:imSelectionPreferences.error?'alert':'status',children:[notice,
-    imSelectionPreferences.error&&x.jsx('button',{type:'button',onClick:imSaveSelectionPreferences,children:'Retry selection saving'})]});
+  receive(event) {
+    if(this.seen.has(event))return;this.seen.add(event);
+    if(event.source&&event.source!==this.window.parent)return;
+    let message=event.data;
+    if(typeof message==='string'){try{message=JSON.parse(message);}catch{return;}}
+    if(!message||typeof message!=='object'||Array.isArray(message)||typeof event.origin!=='string')return;
+    const referrer=this.window.document.referrer;
+    if(referrer){
+      try{if(new URL(referrer).origin!==new URL(event.origin).origin)return;}
+      catch{return;}
+    }
+    if(this.component.origin!==undefined&&event.origin!==this.component.origin)return;
+    if(message.action==='component-registered'){
+      if(typeof message.sessionKey!=='string'||!message.sessionKey||typeof message.data?.uuid!=='string')return;
+      if(this.component.sessionKey===message.sessionKey)return;
+      this.component={origin:event.origin,sessionKey:message.sessionKey,uuid:message.data.uuid,
+        environment:message.data.environment,platform:message.data.platform,
+        data:message.componentData&&typeof message.componentData==='object'?message.componentData:{}};
+      const queued=this.messageQueue.splice(0);for(const item of queued)this.postMessage(item.action,item.data,item.callback);
+      this.postMessage('themes-activated',{});
+      this.onReady?.();return;
+    }
+    if(!this.component.sessionKey||!message.original||typeof message.original.messageId!=='string')return;
+    if(message.original.sessionKey&&message.original.sessionKey!==this.component.sessionKey)return;
+    const record=this.sentMessages.find(item=>item.messageId===message.original.messageId);
+    record?.callback(message.data);
+  }
+  postMessage(action,data,callback) {
+    if(!this.component.sessionKey){
+      // Input cannot be edited before registration. Discard pre-registration
+      // focus/modifier events instead of accumulating an idle message queue.
+      if(!['click','key-down','key-up'].includes(action))this.messageQueue.push({action,data,callback});
+      return;
+    }
+    const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+    const hex=[...bytes].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+    const messageId=hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+    const message={action,data,messageId,sessionKey:this.component.sessionKey,api:'component'};
+    // The host sends errors but no successful-write reply for preferences. Keep
+    // at most its latest error callback; never retain historic preference data.
+    if(action==='set-component-data'){
+      if(this.preferenceCallback)imReleaseHostReply(this,this.preferenceCallback);
+      this.preferenceCallback=callback;
+    }
+    imTrackHostReply(this,message,callback);
+    try{
+      const outgoing=this.component.environment==='mobile'?JSON.stringify(message):message;
+      const origin=this.component.origin;
+      this.window.parent.postMessage(outgoing,origin&&origin!=='null'?origin:'*');
+    }catch(error){imReleaseHostReply(this,callback);throw error;}
+  }
+  streamContextItem(callback){this.postMessage('stream-context-item',{},data=>{if(data?.item)callback(data.item);});}
+  getComponentDataValueForKey(key){return this.component.data?.[key];}
+  jsonObjectForItem(item){return {...item,parent:null,children:null};}
+  deinit(){
+    this.window.removeEventListener('message',this.messageHandler);this.window.document.removeEventListener('message',this.messageHandler);
+    this.window.removeEventListener('click',this.clickHandler);this.window.removeEventListener('keydown',this.keyHandler);this.window.removeEventListener('keyup',this.keyHandler);
+    this.sentMessages=[];this.messageQueue=[];this.onReady=null;
+  }
 }
 
-/* One silent, account-backed timer. A deadline survives suspended/recreated editors.
- * No audio, notifications, browser storage or networking; only the existing host bridge.
- */
-const imTimerPreferenceKey='imSilentTimerV1';
-const imTimerState={timer:null,bridge:null,ready:false,error:'',listeners:new Set(),revision:0};
-function imTimerRemaining(timer,now=Date.now()){return timer?Math.max(0,Math.ceil((timer.deadline-now)/1000)):0;}
-function imTimerLabel(seconds){return `${Math.floor(seconds/60).toString().padStart(2,'0')}:${(seconds%60).toString().padStart(2,'0')}`;}
-function imTimerSnapshot(){return {timer:imTimerState.timer,error:imTimerState.error,ready:imTimerState.ready};}
-function imTimerNotify(){for(const listener of imTimerState.listeners)listener(imTimerSnapshot());}
-function imInitializeSilentTimer(bridge){
-  imTimerState.bridge=bridge;
-  try{
-    const value=bridge.getComponentDataValueForKey(imTimerPreferenceKey);
-    if(value!=null&&(value.version!==1||!Number.isSafeInteger(value.deadline)||!Number.isSafeInteger(value.durationMs)||![300000,1500000].includes(value.durationMs)||(value.runMs!==undefined&&(!Number.isSafeInteger(value.runMs)||value.runMs<60000||value.runMs>value.durationMs))))throw new Error('Invalid timer');
-    imTimerState.timer=value?{version:1,deadline:value.deadline,durationMs:value.durationMs,...(value.runMs?{runMs:value.runMs}:{})}:null;
-    imTimerState.ready=true;imTimerState.error='';
-  }catch{imTimerState.timer=null;imTimerState.ready=false;imTimerState.error='Could not read the saved timer. Reopen the editor to try again.';}
-  imTimerNotify();
-}
-function imSaveSilentTimer(){
-  const state=imTimerState,revision=state.revision;
-  if(!state.ready||!state.bridge)return false;
-  try{
-    const data={...state.bridge.component.data,[imTimerPreferenceKey]:state.timer};
-    state.bridge.component.data=data;state.error='';
-    state.bridge.postMessage('set-component-data',{componentData:data},imPreferenceReply('timer',reply=>{
-      if(reply?.error&&state.revision===revision){state.error='The timer could not be saved. It continues here; retry saving before leaving the editor.';imTimerNotify();}
-    }));
-    imTimerNotify();return true;
-  }catch{state.error='The timer could not be saved. Retry saving before leaving the editor.';imTimerNotify();return false;}
-}
-function imStartSilentTimer(minutes,now=Date.now()){
-  if(!imTimerState.ready||![5,25].includes(minutes))return false;
-  imTimerState.timer={version:1,deadline:now+minutes*60000,durationMs:minutes*60000};
-  imTimerState.revision++;return imSaveSilentTimer();
-}
-function imExtendSilentTimer(longer,now=Date.now()){
-  const state=imTimerState;if(!state.ready||!state.timer||imTimerRemaining(state.timer,now)>0)return false;
-  const runMs=state.timer.durationMs*(longer ? 0.6 : 0.2);
-  state.timer={...state.timer,deadline:now+runMs,runMs};state.revision++;return imSaveSilentTimer();
-}
-function imCancelSilentTimer(){if(!imTimerState.ready)return false;imTimerState.timer=null;imTimerState.revision++;return imSaveSilentTimer();}
-function imUseSilentTimer(){
-  const [snapshot,setSnapshot]=dt.useState(imTimerSnapshot),[,tick]=dt.useState(0),[open,setOpen]=dt.useState(false);
-  const checkExpiry=dt.useCallback(()=>tick(value=>value+1),[]);
-  dt.useEffect(()=>{imTimerState.listeners.add(setSnapshot);setSnapshot(imTimerSnapshot());return()=>imTimerState.listeners.delete(setSnapshot);},[]);
-  const remaining=imTimerRemaining(snapshot.timer),finished=!!snapshot.timer&&!remaining;
-  const previousFocus=dt.useRef(null),wasFinished=dt.useRef(false);
-  if(finished&&!wasFinished.current){const element=document.activeElement;previousFocus.current={element,start:element?.selectionStart,end:element?.selectionEnd};}
-  wasFinished.current=finished;
-  dt.useEffect(()=>{
-    if(!snapshot.timer)return;
-    // The editor wakes at the deadline, not once per second. Recheck after a
-    // suspended tab or clock change; early timer callbacks simply reschedule.
-    let timeout;
-    const refresh=()=>{
-      clearTimeout(timeout);
-      const expired=imTimerRemaining(snapshot.timer)===0;
-      if(expired!==finished)tick(value=>value+1);
-      else if(!expired)timeout=setTimeout(refresh,Math.max(1,snapshot.timer.deadline-Date.now()));
-    };
-    refresh();
-    const stopExpiredInput=event=>{
-      if(event.type==='keydown'&&(event.ctrlKey||event.metaKey||event.altKey))return;
-      if(imTimerRemaining(imTimerState.timer)>0||!imTimerState.timer)return;
-      if(event.target.closest?.('.composer')&&event.target.matches?.('input,textarea,[contenteditable=true]')){event.preventDefault();event.stopPropagation();refresh();}
-    };
-    window.addEventListener('beforeinput',stopExpiredInput,true);window.addEventListener('keydown',stopExpiredInput,true);
-    document.addEventListener('visibilitychange',refresh);window.addEventListener('focus',refresh);
-    return()=>{clearTimeout(timeout);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('focus',refresh);window.removeEventListener('beforeinput',stopExpiredInput,true);window.removeEventListener('keydown',stopExpiredInput,true);};
-  },[snapshot.timer,finished]);
-  return {...snapshot,finished,checkExpiry,restoreFocus:previousFocus.current,open,show:()=>setOpen(true),close:()=>setOpen(false),start:imStartSilentTimer,cancel:imCancelSilentTimer,extend:imExtendSilentTimer};
-}
-function ImSilentTimerBadge({timer}){
-  const [,tick]=dt.useState(0);
-  dt.useEffect(()=>{
-    if(!timer.timer||timer.finished)return;
-    const refresh=()=>tick(value=>value+1),interval=setInterval(refresh,1000);
-    document.addEventListener('visibilitychange',refresh);window.addEventListener('focus',refresh);
-    return()=>{clearInterval(interval);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('focus',refresh);};
-  },[timer.timer,timer.finished]);
-  const remaining=imTimerRemaining(timer.timer),finished=!!timer.timer&&remaining===0;
-  // A forward system-clock change can finish the badge before the scheduled
-  // deadline callback. Notify the editor only for that transition.
-  dt.useEffect(()=>{if(finished&&!timer.finished)timer.checkExpiry();},[finished,timer.finished,timer.checkExpiry]);
-  if(!timer.timer)return null;
-  const progress=Math.max(0,Math.min(1,1-remaining*1000/(timer.timer.runMs||timer.timer.durationMs)));
-  return x.jsx('div',{className:'silent-timer-row',children:x.jsxs('button',{type:'button',className:`silent-timer-badge${timer.finished?' is-finished':''}`,
-    'aria-label':timer.finished?'Silent timer finished. Open timer':'Open silent timer',onClick:timer.show,children:[
-      x.jsxs('svg',{width:22,height:22,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:2,'aria-hidden':true,children:[
-        x.jsx('circle',{cx:12,cy:12,r:9,opacity:.22}),x.jsx('circle',{cx:12,cy:12,r:9,strokeDasharray:56.55,strokeDashoffset:56.55*(1-progress),transform:'rotate(-90 12 12)',strokeLinecap:'round'})]}),
-      x.jsx('span',{className:'silent-timer-countdown','aria-live':'off',children:finished?'Finished':imTimerLabel(remaining)}),
-      x.jsx('span',{className:'silent-timer-announcement',role:'status',children:timer.finished?'Silent timer finished':''})
-    ]})});
-}
-function ImSilentTimerDialog({timer}){
-  const [minutes,setMinutes]=dt.useState(()=>timer.timer?timer.timer.durationMs/60000:5),root=dt.useRef(null);
-  dt.useEffect(()=>{const previous=document.activeElement;root.current?.querySelector('button')?.focus();return()=>{if(!imTimerState.timer||imTimerRemaining(imTimerState.timer)>0)previous?.isConnected&&previous.focus({preventScroll:true});};},[]);
-  return x.jsx('div',{className:'transfer-backdrop',onPointerDown:event=>{if(event.target===event.currentTarget)timer.close();},children:x.jsxs('section',{
-    ref:root,className:'transfer-dialog silent-timer-dialog',role:'dialog','aria-modal':true,'aria-labelledby':'silent-timer-title',onKeyDown:event=>{
-      event.stopPropagation();if(event.key==='Escape'){event.preventDefault();timer.close();}
-      if(event.key==='Tab'){const controls=[...root.current.querySelectorAll('button:not(:disabled)')],first=controls[0],last=controls.at(-1);
-        if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}
-    },children:[
-      x.jsx('h2',{id:'silent-timer-title',children:'Silent timer'}),x.jsx('p',{children:'When time is up, choose an option before continuing to type. No sound.'}),
-      x.jsx('div',{className:'silent-timer-presets',role:'group','aria-label':'Timer duration',children:[5,25].map(value=>x.jsx('button',{
-        type:'button','aria-pressed':minutes===value,onClick:()=>setMinutes(value),children:`${value} minutes`
-      },value))}),
-      timer.error&&x.jsx('p',{role:'alert',children:timer.error}),
-      x.jsxs('div',{className:'transfer-actions',children:[
-        x.jsx('button',{type:'button',onClick:timer.close,children:'Close'}),
-        timer.timer&&x.jsx('button',{type:'button',onClick:()=>{timer.cancel();timer.close();},children:'Cancel timer'}),
-        x.jsx('button',{type:'button',disabled:!timer.ready,onClick:()=>{if(timer.start(minutes))timer.close();},children:timer.timer?'Restart timer':'Start timer'})
-      ]})
-    ]})});
-}
-/* A number only focuses a choice. Enter confirms it; Escape discards the timer. */
-const imTimerFinishShortcuts=['2','3','4'];
-function ImTimerFinishedDialog({timer}){
-  const root=dt.useRef(null),base=timer.timer.durationMs/60000;
-  const actions=[
-    {key:'Escape',label:'Cancel timer',run:()=>timer.cancel()},
-    {key:imTimerFinishShortcuts[0],label:`Add ${base*.2} minute${base*.2===1?'':'s'}`,run:()=>timer.extend(false)},
-    {key:imTimerFinishShortcuts[1],label:`Add ${base*.6} minutes`,run:()=>timer.extend(true)},
-    {key:imTimerFinishShortcuts[2],label:`Restart ${base} minutes`,run:()=>timer.start(base)}
+/* Presentation helpers. A card is still one format-3 message, never a second copy. */
+const MosaicModel = (() => {
+  const heights=new WeakMap(),measured=new WeakMap(),prepared=new WeakMap(),indexes=new WeakMap(),pinCache=new WeakMap(),orderCache=new WeakMap();
+  let latestIndex=null;
+  const palettes=[{id:'sage',name:'Sage',description:'Soft green and clear white'},
+    {id:'paper',name:'Paper',description:'Clean white and charcoal'},
+    {id:'sand',name:'Sand',description:'Warm cream and dark brown'}];
+  // Medium keeps the previous type sizes; Large is the default for readability.
+  const fontSizes={
+    small:{name:'Small',title:15,compactTitle:14,titleLine:22,compactTitleLine:20,body:12,bodyLine:20,compactBodyLine:18,editTitle:22,compactEditTitle:20,editBody:14},
+    medium:{name:'Medium',title:17,compactTitle:16,titleLine:25,compactTitleLine:22,body:13,bodyLine:23,compactBodyLine:20,editTitle:24,compactEditTitle:22,editBody:16},
+    large:{name:'Large',title:19,compactTitle:18,titleLine:28,compactTitleLine:25,body:15,bodyLine:26,compactBodyLine:23,editTitle:26,compactEditTitle:24,editBody:18},
+    'extra-large':{name:'Extra large',title:22,compactTitle:21,titleLine:32,compactTitleLine:29,body:18,bodyLine:30,compactBodyLine:27,editTitle:29,compactEditTitle:27,editBody:21}
+  };
+  const appearance=(settings={})=>({palette:palettes.some(p=>p.id===settings.mosaicPalette)?settings.mosaicPalette:'sage',
+    fontSize:typeof settings.mosaicFontSize==='string'&&Object.hasOwn(fontSizes,settings.mosaicFontSize)?settings.mosaicFontSize:'large',
+    boardView:settings.mosaicBoardView==='date'?'date':'custom',
+    cardBackdrop:settings.mosaicCardBackdrop==='high'?'high':'low'});
+  // Preset IDs are the only saved color values; unknown metadata is preserved.
+  const colors=[
+    {id:'default',name:'Default'},
+    {id:'coral',name:'Coral',light:'#f7b2ae'},
+    {id:'peach',name:'Peach',light:'#f6b18a'},
+    {id:'lemon',name:'Lemon',light:'#fff6b3'},
+    {id:'sage',name:'Sage',light:'#e2f3ce'},
+    {id:'seafoam',name:'Seafoam',light:'#b9ded5'},
+    {id:'ice',name:'Ice',light:'#d4e5ed'},
+    {id:'blue',name:'Blue',light:'#aecfdf'},
+    {id:'lavender',name:'Lavender',light:'#d7c2df'},
+    {id:'rose',name:'Rose',light:'#f5dfd9'},
+    {id:'sand',name:'Sand',light:'#e9e3d1'},
+    {id:'stone',name:'Stone',light:'#eeeef0'},
+    {id:'iris',name:'Iris blue',light:'#919bf5'}
   ];
-  const choose=index=>{actions[index].run();timer.close();};
-  const latest=dt.useRef(choose);latest.current=choose;
-  dt.useLayoutEffect(()=>{
-    const previous=timer.restoreFocus?.element||document.activeElement,start=timer.restoreFocus?.start,end=timer.restoreFocus?.end;
-    if(previous?.matches?.('input,textarea,[contenteditable=true]'))previous.blur();
-    root.current?.focus({preventScroll:true});
-    const key=event=>{
-      if(event.ctrlKey||event.metaKey||event.altKey||event.isComposing)return;
-      const controls=[...root.current.querySelectorAll('button')];
-      if(event.key==='Tab'){
-        const first=controls[0],last=controls.at(-1);
-        if(event.shiftKey&&(document.activeElement===first||document.activeElement===root.current)){event.preventDefault();last.focus();}
-        else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
-        event.stopPropagation();return;
-      }
-      event.preventDefault();event.stopPropagation();
-      if(event.repeat)return;
-      if(event.key==='Escape'){latest.current(0);return;}
-      const index=imTimerFinishShortcuts.indexOf(event.key);
-      if(index>=0){controls[index+1].focus({preventScroll:true});return;}
-      if(event.key==='Enter'){const active=controls.indexOf(document.activeElement);if(active>=0)latest.current(active);}
-    };
-    window.addEventListener('keydown',key,true);
-    return()=>{
-      window.removeEventListener('keydown',key,true);
-      requestAnimationFrame(()=>{
-        if(document.querySelector('.timer-finished-dialog'))return;
-        const target=previous?.isConnected&&previous!==document.body&&previous!==document.documentElement?previous:document.querySelector('.composer textarea,.composer button');
-        target?.focus({preventScroll:true});
-        if(target===previous&&typeof start==='number'&&target.setSelectionRange)target.setSelectionRange(start,end);
-      });
-    };
-  },[]);
-  return x.jsx('div',{className:'transfer-backdrop timer-finished-backdrop',children:x.jsxs('section',{
-    ref:root,tabIndex:-1,className:'transfer-dialog timer-finished-dialog',role:'dialog','aria-modal':true,'aria-labelledby':'timer-finished-title',children:[
-      x.jsx('h2',{id:'timer-finished-title',children:'Timer finished'}),
-      x.jsx('p',{children:`Your ${base}-minute timer is up. Choose an option to continue typing.`}),
-      x.jsx('p',{className:'timer-key-help',children:'Press a number to focus its option, then Enter to confirm. Esc cancels.'}),
-      x.jsx('div',{className:'timer-finish-actions',children:actions.map((action,index)=>x.jsxs('button',{
-        type:'button',onClick:()=>choose(index),children:[x.jsx('kbd',{children:index===0?'Esc':action.key}),x.jsx('span',{children:action.label})]
-      },action.key))})
-    ]})});
-}
-
-/* Unconfirmed changes and unfinished edits live only in this editor's RAM.
- * Acknowledgments release confirmed sessions; foreign text always requires review. */
-class ImNoteSessions {
-  constructor(notify = () => {}) {
-    this.notify = notify;
-    this.retained = new Map();
-    this.edits = new Map();
-    this.titles = new Map();
-    this.active = null;
+  const color = (message) => {
+    const preset=colors.find(item=>item.id===message.cardColor)||colors[0];
+    return {id:preset.id,background:preset.light||'var(--surface)',ink:'#202124'};
+  };
+  function setCardColor(messages,ids,value){
+    if(!colors.some(preset=>preset.id===value))return messages;
+    let changed=false;const result=messages.map(message=>{
+      if(!ids.has(message.id)||(value==='default'?!Object.hasOwn(message,'cardColor'):message.cardColor===value))return message;
+      const next={...message};if(value==='default')delete next.cardColor;else next.cardColor=value;changed=true;return next;
+    });return changed?result:messages;
   }
-  create(note) {
-    return {
-      note,
-      lastHostText: note.content?.text || '',
-      lastAck: null,
-      revision: 0,
-      pending: 0,
-      dirty: false,
-      error: '',
-      remote: null,
-      comparison: null,
-      nativeRepair: false
-    };
+  const normalized = text => text.replace(/\r\n?/g, '\n');
+  function split(text) {
+    const match = /\r\n|\n|\r/.exec(text);
+    return match ? {text, title:text.slice(0,match.index), body:text.slice(match.index+match[0].length), separator:match[0]}
+      : {text, title:text, body:'', separator:''};
   }
-  record(uuid) {
-    return this.active?.note.uuid === uuid ? this.active : this.retained.get(uuid);
+  function join(original, title, body) {
+    const parts = split(original);
+    const sameBody = normalized(parts.body) === normalized(body);
+    if (parts.title === title && sameBody) return original;
+    const separator = parts.separator || '\n';
+    const nextBody = sameBody ? parts.body : normalized(body).replace(/\n/g, separator);
+    return title + (nextBody || parts.separator ? separator + nextBody : '');
   }
-  keep(s) {
-    if (s.dirty || s.pending || s.remote || this.edits.has(s.note.uuid) || this.titles.has(s.note.uuid)) this
-      .retained.set(s.note.uuid, s);
-    else this.retained.delete(s.note.uuid);
+  const pins = settings => {if(!pinCache.has(settings))pinCache.set(settings,[...new Set(Array.isArray(settings.pinnedMessageIds)?settings.pinnedMessageIds:[])]);return pinCache.get(settings);};
+  const isImported = imFormat.isImported;
+  function prepare(message,previous){
+    if(prepared.has(message))return prepared.get(message);
+    const sameText=previous?.message.text===message.text&&imFormat.title(previous.message)===imFormat.title(message);
+    const readable=()=>typeof imMarkdown==='undefined'?message.text:imMarkdown.message(message).text;
+    const value={message,search:sameText?previous.search:(imFormat.title(message)?imFormat.title(message)+'\n'+readable():readable()).toLocaleLowerCase(),parts:sameText?previous.parts:{title:imFormat.title(message),body:message.text},tags:previous?.message.reactions===message.reactions?previous.tags:new Set(message.reactions)};
+    prepared.set(message,value);return value;
   }
-  known(s, text) {
-    const queue = imNoteSaves.get(s.note.uuid);
-    return [s.note.content.text, s.lastHostText, s.lastAck?.text, queue?.current?.snapshot.text, queue?.next
-      ?.snapshot.text
-    ].includes(text);
-  }
-  echo(s, host) {
-    const queue = imNoteSaves.get(s.note.uuid),
-      native = imNoteNativeSignature(host);
-    return [s.lastAck, queue?.current?.snapshot, queue?.next?.snapshot].some(snapshot => snapshot?.text === host
-      .content?.text && (snapshot.native || imNoteNativeSignature(snapshot.item)) === native);
-  }
-  canWrite(note) {
-    const s = this.record(note?.uuid);
-    return !!s && s.note === note && !s.remote && !note.deleted;
-  }
-  paused(uuid) {
-    return !!this.record(uuid)?.remote;
-  }
-  metadata(host) {
-    const s = this.record(host.uuid);
-    if (s) imNoteMetadataReceived(s.note, host);
-  }
-  native(s, host) {
-    const current = imNoteNativeSignature(s.note),
-      incoming = imNoteNativeSignature(host);
-    if (s.nativeRepair && incoming !== current && this.echo(s, host)) {
-      imNoteMetadataReceived(s.note, {
-        ...host,
-        isMetadataUpdate: true
-      });
-      return;
+  function index(messages){
+    if(indexes.has(messages))return indexes.get(messages);
+    const byId=new Map(),counts=new Map(),tags=new Set();let untagged=0;
+    for(const message of messages){
+      const entry=prepare(message,latestIndex?.byId.get(message.id));byId.set(message.id,entry);
+      if(!entry.tags.size)untagged++;
+      for(const tag of entry.tags){tags.add(tag);counts.set(tag,(counts.get(tag)||0)+1);}
     }
-    imApplyNoteNative(s.note, host);
-    s.lastHostText = host.content?.text || '';
-    if (host.deleted) {
-      imCancelQueuedNoteSaves(host.uuid);
-      s.error = 'This note is deleted. Restore it in Standard Notes before editing.';
-      this.notify();
-      return;
+    const value={byId,counts,tags,untagged,lastQuery:null};indexes.set(messages,value);latestIndex=value;return value;
+  }
+  const preview = message => prepare(message).parts;
+  const label = message => {const {title,body}=preview(message);return title||(typeof imMarkdown==='undefined'?body:imMarkdown.snippet(message)).slice(0,70).replace(/\s+/g,' ').trim()||'Empty card';};
+  const boardTagLimit=10;
+  const matches = (message, query, tag, pinned, pinIds) =>
+    (!query || prepare(message).search.includes(query.toLocaleLowerCase())) &&
+    (!tag || (tag==='__untagged__' ? prepare(message).tags.size===0 : prepare(message).tags.has(tag))) &&
+    (!pinned || pinIds.has(message.id));
+  function tags(messages, settings) {
+    return imEmojiOrder(messages,settings,index(messages).tags);
+  }
+  function filtered(messages,settings,query,tag,pinnedOnly){
+    const data=index(messages),pinIds=pins(settings),normalized=query.toLocaleLowerCase(),last=data.lastQuery;
+    if(last&&last.query===normalized&&last.tag===tag&&last.pinnedOnly===pinnedOnly&&(!pinnedOnly||last.pinIds===pinIds))return last.result;
+    const pinned=new Set(pinIds),result=[];
+    for(const entry of data.byId.values())if((!normalized||entry.search.includes(normalized))&&(!tag||(tag==='__untagged__'?!entry.tags.size:entry.tags.has(tag)))&&(!pinnedOnly||pinned.has(entry.message.id)))result.push(entry.message);
+    data.lastQuery={query:normalized,tag,pinnedOnly,pinIds,result};return result;
+  }
+  const clearStatuses=imClearStatuses;
+  function reply(message, noteId) {
+    return imReplySnapshot(message,noteId);
+  }
+  function target(messages, reply, noteId) {
+    return imReplyTarget(messages,reply,noteId)||null;
+  }
+  function merge(messages, settings, ids) {
+    const sources=messages.filter(m=>ids.has(m.id));
+    if(sources.length<2)throw new Error('Select at least two cards.');
+    const first=sources[0],combined=imFormat.mergeContent(sources);
+    return {messages:messages.flatMap(m=>m.id===first.id?[combined]:ids.has(m.id)?[]:[m]),
+      settings:{...settings,pinnedMessageIds:[...new Set(pins(settings).map(id=>ids.has(id)?first.id:id))]},id:first.id};
+  }
+  // Fixed preview bounds make masonry windowing cheap and stable. Full text is
+  // available in the reader; estimating a preview never truncates saved content.
+  function previewLines(text,columns,limit) {
+    let lines=1,width=0,previous='';
+    for(const char of text){
+      if(char==='\n'&&previous==='\r'){previous=char;continue;}
+      if(char==='\n'||char==='\r'){lines++;width=0;}
+      else{width+=/[^\x00-\xff]/.test(char)?1.65:1;if(width>columns){lines++;width=0;}}
+      if(lines>=limit)return limit;
+      previous=char;
     }
-    if (current !== incoming) {
-      const rebased = imRebaseQueuedNote(s.note.uuid, host);
-      if (s.pending && !s.remote) {
-        s.nativeRepair = true;
-        if (!rebased && this.active === s) this.persist(s.note).catch(() => {});
-      }
+    return lines;
+  }
+  const heightKey=(width,pinned,selecting,fontSize,previewRatio,paragraphSpacing)=>width+':'+pinned+':'+fontSize+':'+previewRatio+':'+paragraphSpacing;
+  function boardBounds(width,fontSize='large',previewRatio=8) {
+    const compact=width<230,font=fontSizes[fontSize],padding=compact?22:28;
+    const bodyLine=compact?font.compactBodyLine:font.bodyLine;
+    return {minimum:padding+bodyLine,maximum:previewRatio*(padding+bodyLine),bodyLine,padding};
+  }
+  const boardTagCount=message=>Math.min(boardTagLimit,message.reactions.length);
+  function measure(message,width,pinned,selecting,height,fontSize='large',previewRatio=8,paragraphSpacing='medium') {
+    const key=heightKey(width,pinned,selecting,fontSize,previewRatio,paragraphSpacing),previous=measured.get(message);
+    if(previous?.key===key&&previous.height===height)return false;
+    measured.set(message,{key,height});return true;
+  }
+  function cardHeight(message,width,pinned,selecting,fontSize,previewRatio,paragraphSpacing) {
+    const compact=width<230,font=fontSizes[fontSize],key=heightKey(width,pinned,selecting,fontSize,previewRatio,paragraphSpacing),actual=measured.get(message),cached=heights.get(message);
+    if(actual?.key===key)return actual.height;
+    if(cached?.key===key)return cached.height;
+    const padding=compact?22:28,columns=Math.max(8,Math.floor((width-padding)/(font.body*.53)));
+    const bounds=boardBounds(width,fontSize,previewRatio),bodyArea=bounds.maximum-bounds.padding,bodyLimit=Math.floor(bodyArea/bounds.bodyLine),titleLine=compact?font.compactTitleLine:font.titleLine;
+    const parts=preview(message),titleLines=parts.title?previewLines(parts.title,columns,Math.max(1,Math.floor(bodyArea/titleLine))):0,bodyLines=parts.body?previewLines(parts.body,columns,bodyLimit+1):0;
+    const tagCount=boardTagCount(message,width,fontSize),tagSlots=tagCount+(message.reactions.length>tagCount?1:0);
+    const tagRows=Math.ceil(tagSlots/Math.max(1,Math.floor((width-padding+6)/37)));
+    const height=bounds.padding+titleLines*titleLine+(bodyLines>bodyLimit?bodyArea:bodyLines*bounds.bodyLine)+(bodyLines&&titleLines?8:0)+(message.replyTo?36:0)+(tagRows?8+tagRows*22+(tagRows-1)*6:0);
+    heights.set(message,{key,height});return height;
+  }
+  function ordered(messages,settings) {
+    const cached=orderCache.get(settings);if(cached?.messages===messages)return cached.result;
+    const byId=index(messages).byId,seen=new Set(),saved=[];
+    if(Array.isArray(settings.mosaicCardOrder))for(const id of settings.mosaicCardOrder){
+      if(typeof id==='string'&&byId.has(id)&&!seen.has(id)){saved.push(byId.get(id).message);seen.add(id);}
     }
-    if (!s.pending && !s.dirty && !s.error) imNoteReceived(s.note);
+    // Captures made since the last arrangement appear first, newest first.
+    const result=messages.filter(m=>!seen.has(m.id)).reverse().concat(saved);
+    orderCache.set(settings,{messages,result});return result;
   }
-  receive(host) {
-    if (!host?.uuid || !host.content) return null;
-    let s = this.record(host.uuid);
-    const switching = this.active?.note.uuid !== host.uuid,
-      text = host.content.text || '';
-    if (s && (s.note.content.text === text || ((s.pending || s.error || s.dirty || s.remote) && this.known(s,
-        text)))) {
-      this.native(s, host);
-      if (!switching) return null;
-    } else if (s && (s.pending || s.dirty || s.error || this.edits.has(host.uuid) || this.titles.has(host
-      .uuid))) {
-      s.remote = host;
-      this.retained.set(host.uuid, s);
-      imCancelQueuedNoteSaves(host.uuid);
-      this.notify();
-      if (!switching) return null;
-    } else {
-      s = this.create(host);
-      imNoteReceived(host);
-    }
-    if (this.active && this.active !== s) this.keep(this.active);
-    this.active = s;
-    this.keep(s);
-    if (s.pending || s.dirty || s.error || s.remote) imNoteUnconfirmed(s.note);
-    this.notify();
-    return s.note;
+  function moveCard(messages,settings,id,targetId,after=false) {
+    if(id===targetId||settings.mosaicBoardView==='date')return settings;
+    const order=ordered(messages,settings).map(m=>m.id),from=order.indexOf(id),target=order.indexOf(targetId);
+    if(from<0||target<0)return settings;
+    const pinned=new Set(pins(settings));if(pinned.has(id)!==pinned.has(targetId))return settings;
+    const next=order.filter(value=>value!==id);next.splice(next.indexOf(targetId)+(after?1:0),0,id);
+    return next.every((value,i)=>value===order[i])?settings:{...settings,mosaicCardOrder:next};
   }
-  rememberEdit(note, id, text) {
-    let edit = this.edits.get(note.uuid);
-    if (!edit || edit.id !== id) edit = {
-      id,
-      text,
-      submittedText: null
-    };
-    else edit.text = text;
-    this.edits.set(note.uuid, edit);
-    const s = this.record(note.uuid);
-    if (s) this.keep(s);
-  }
-  editFor(uuid) {
-    return this.edits.get(uuid);
-  }
-  cancelEdit(uuid, id) {
-    if (this.edits.get(uuid)?.id === id) this.edits.delete(uuid);
-    const s = this.record(uuid);
-    if (s) this.keep(s);
-  }
-  submitEdit(uuid, id, text) {
-    const edit = this.edits.get(uuid);
-    if (edit?.id === id) edit.submittedText = text;
-  }
-  titleFor(uuid) {
-    return this.titles.get(uuid);
-  }
-  rememberTitle(note, id, text) {
-    const old = this.titles.get(note.uuid),
-      message = imFormat.readMessages(note).find(m => m.id === id);
-    if (!message) return;
-    this.titles.set(note.uuid, old?.id === id ? {
-      ...old,
-      text
-    } : {
-      id,
-      text,
-      original: imFormat.title(message),
-      submittedText: null
+  const dateGroups=new WeakMap();
+  function groupsByCreationDay(messages) {
+    if(dateGroups.has(messages))return dateGroups.get(messages);
+    const dated=messages.slice().reverse().map(message=>{
+      const time=Date.parse(message.createdAt);
+      return {message,time:Number.isFinite(time)?time:-Infinity};
     });
-    const s = this.record(note.uuid);
-    if (s) this.keep(s);
-    this.notify();
+    dated.sort((a,b)=>b.time-a.time);
+    const days=new Map();
+    for(const {message} of dated){
+      const day=messageDayKey(message.createdAt);
+      if(!days.has(day))days.set(day,{day,timestamp:message.createdAt,messages:[]});
+      days.get(day).messages.push(message);
+    }
+    const groups=[...days.values()];
+    dateGroups.set(messages,groups);
+    return groups;
   }
-  cancelTitle(uuid) {
-    this.titles.delete(uuid);
-    const s = this.record(uuid);
-    if (s) this.keep(s);
-    this.notify();
+  function layout(messages, settings, width, query='', tag='', pinnedOnly=false,selecting=false,previewRatio=8,pinnedPreviewRatio=6) {
+    const gap=width<600?10:16, columns=width<600?2:Math.max(2,Math.floor((width+gap)/276)), cardWidth=(width-gap*(columns-1))/columns;
+    const pinIds=new Set(pins(settings)),{fontSize,boardView}=appearance(settings),byDate=boardView==='date';
+    const allowed=new Set(filtered(messages,settings,query,tag,pinnedOnly).map(m=>m.id));
+    const matching=ordered(messages,settings).filter(m=>allowed.has(m.id));
+    const pinned=matching.filter(m=>pinIds.has(m.id));
+    const unpinned=byDate?groupsByCreationDay(messages).map(group=>({
+      day:group.day,timestamp:group.timestamp,messages:group.messages.filter(m=>allowed.has(m.id)&&!pinIds.has(m.id))
+    })):[{label:'Other cards',messages:matching.filter(m=>!pinIds.has(m.id))}];
+    const groups=[{label:'Pinned',messages:pinned},...unpinned];
+    const items=[],headings=[],byId=new Map(),columnItems=Array.from({length:columns},()=>[]);let base=0;
+    for(const {label,day,timestamp,messages:group} of groups){
+      if(!group.length)continue;
+      if(day){
+        headings.push({day,timestamp,ids:group.map(message=>message.id),y:base});
+        base+=36;
+      }else if(label==='Pinned'||headings.length){
+        headings.push({label,y:base});base+=36;
+      }
+      const heights=Array(columns).fill(base);
+      for(const message of group){
+        const ratio=pinIds.has(message.id)?pinnedPreviewRatio:previewRatio;
+        const height=cardHeight(message,cardWidth,pinIds.has(message.id),selecting,fontSize,ratio,settings.paragraphSpacing??'medium');
+        const column=heights.indexOf(Math.min(...heights));
+        const item={message,x:column*(cardWidth+gap),y:heights[column],width:cardWidth,height,previewRatio:ratio,order:items.length};
+        items.push(item);columnItems[column].push(item);byId.set(message.id,item);
+        heights[column]+=height+gap;
+      }
+      // Heights include the card gap. Keep the date divider close to its neighbors.
+      base=Math.max(...heights)+(byDate?-2:12);
+    }
+    return {items,headings,byId,columns:columnItems,height:base,count:matching.length};
   }
-  submitTitle(uuid, text) {
-    const edit = this.titles.get(uuid);
-    if (edit) edit.submittedText = text;
+  function visible(layout,low,high){
+    const result=[];
+    for(const column of layout.columns||[]){
+      let a=0,b=column.length;
+      while(a<b){const middle=(a+b)>>1,item=column[middle];if(item.y+item.height<low)a=middle+1;else b=middle;}
+      for(let i=a;i<column.length&&column[i].y<=high;i++)result.push(column[i]);
+    }
+    return result.sort((a,b)=>a.order-b.order);
   }
-  holdDraft(note) {
-    const s = this.record(note.uuid);
-    if (s) {
-      s.dirty = true;
-      this.keep(s);
+  return {split,join,normalized,pins,tags,index,preview,label,boardTagLimit,boardBounds,boardTagCount,ordered,moveCard,visible,isImported,matches,clearStatuses,reply,target,merge,layout,measure,colors,color,setCardColor,palettes,fontSizes,appearance};
+})();
+
+function mosaicIcon(name,selection=false) {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  for(const [key,value] of Object.entries({viewBox:selection?'0 0 28 28':'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':selection?'1.8':'1.7','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(key,value);
+  svg.innerHTML=selection?imSelectionIcons[name]:imUiIcons[name]||imUiIcons.mosaic;
+  return svg;
+}
+
+function mosaicToolbarIcon(name){
+ const icon=imToolbarIcons[name],svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ for(const [key,value] of Object.entries({class:'ui-toolbar-icon',width:icon.size,height:icon.size,viewBox:icon.viewBox,fill:'none',stroke:'currentColor','stroke-width':icon.stroke,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'}))svg.setAttribute(key,value);
+ svg.innerHTML=icon.markup;return svg;
+}
+
+/* Board-only movement. No note text or ordering is persisted by this module. */
+class MosaicBoardMotion {
+  constructor(board,viewport) {
+    this.board=board;this.viewport=viewport;this.entering=new Set();this.animations=new WeakMap();
+    this.preference=matchMedia('(prefers-reduced-motion: reduce)');
+  }
+  snapshot(nodes) {
+    const result=new Map();
+    if(this.preference.matches)return result;
+    for(const [id,node] of nodes)result.set(id,node.getBoundingClientRect());
+    for(const node of nodes.values())this.animations.get(node)?.cancel();
+    return result;
+  }
+  queue(ids) {for(const id of ids)this.entering.add(id);while(this.entering.size>100)this.entering.delete(this.entering.values().next().value);}
+  reset() {this.entering.clear();}
+  play(node,frames,duration) {
+    this.animations.get(node)?.cancel();
+    const animation=node.animate(frames,{duration,easing:'cubic-bezier(.2,.8,.2,1)'});
+    this.animations.set(node,animation);
+    const cleanup=()=>{if(this.animations.get(node)===animation)this.animations.delete(node);};
+    animation.onfinish=cleanup;animation.oncancel=cleanup;
+  }
+  move(before,nodes) {
+    if(this.preference.matches)return;
+    const moves=[];
+    for(const [id,node] of nodes){
+      if(node.classList.contains('is-drag-placeholder'))continue;
+      const previous=before.get(id);if(!previous||this.entering.has(id))continue;
+      const next=node.getBoundingClientRect(),dx=previous.left-next.left,dy=previous.top-next.top;
+      if(Math.abs(dx)+Math.abs(dy)>1)moves.push({node,dx,dy,transform:node.style.transform});
+    }
+    for(const {node,dx,dy,transform} of moves)this.play(node,[
+      {transform:`${transform} translate(${dx}px,${dy}px)`},{transform}
+    ],400);
+  }
+  reveal(nodes) {
+    if(!this.entering.size)return;
+    if(this.preference.matches){this.entering.clear();return;}
+    const bounds=this.viewport.getBoundingClientRect();
+    for(const [id,node] of nodes){
+      if(!this.entering.has(id))continue;
+      const rect=node.getBoundingClientRect();if(rect.bottom<=bounds.top||rect.top>=bounds.bottom)continue;
+      this.entering.delete(id);const transform=node.style.transform;
+      this.play(node,[{opacity:0,transform:`${transform} translateY(12px) scale(.94)`},{opacity:1,transform}],240);
     }
   }
-  persist(note, options) {
-    const s = this.record(note.uuid);
-    if (!s || s.note !== note || s.remote || note.deleted) {
-      const p = Promise.reject(new Error('Saving is paused. Your local changes are retained.'));
-      p.catch(() => {});
-      return p;
+}
+
+class MosaicBoardDrag {
+  constructor(options) {
+    Object.assign(this,options);this.gesture=null;this.settlingId=null;this.suppressUntil=0;this.frame=0;
+    this.board.addEventListener('pointerdown',event=>this.down(event));
+    document.addEventListener('pointerdown',event=>{
+      if(this.gesture&&event.pointerId!==this.gesture.pointerId)this.cancel();
+      else if(!this.gesture)this.suppressUntil=0;
+    },true);
+    document.addEventListener('pointermove',event=>this.move(event),true);
+    document.addEventListener('pointerup',event=>this.up(event),true);
+    document.addEventListener('pointercancel',event=>{if(this.gesture?.pointerId===event.pointerId)this.cancel();},true);
+    this.board.addEventListener('lostpointercapture',event=>{if(event.target===this.board&&this.gesture?.pointerId===event.pointerId)this.cancel();});
+    // Cancel native scrolling only after a stationary hold, before its first
+    // movement. A normal swipe never enters this branch. Touch-action alone
+    // cannot be changed retrospectively for an existing iOS touch gesture.
+    document.addEventListener('touchmove',event=>{
+      if(this.gesture?.ready&&this.canStart(this.gesture.node)&&event.cancelable)event.preventDefault();
+    },{passive:false});
+    document.addEventListener('click',event=>{
+      if(performance.now()<this.suppressUntil&&event.detail!==0){event.preventDefault();event.stopImmediatePropagation();}
+    },true);
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&this.gesture){event.preventDefault();event.stopImmediatePropagation();this.cancel();}
+    },true);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)this.reset();});
+    window.addEventListener('blur',()=>this.reset());
+    window.addEventListener('resize',()=>this.reset());
+  }
+  get dragging() {return !!this.gesture?.dragging;}
+  placeholder(id) {return this.gesture?.dragging&&this.gesture.id===id||this.settlingId===id;}
+  down(event) {
+    if(event.button!==0||event.isPrimary===false||event.target.closest('button,input,textarea,select,a'))return;
+    const node=event.target.closest('.card');if(!node||!this.canStart(node)||this.gesture||this.settlingId)return;
+    const g={id:node.dataset.id,node,pointerId:event.pointerId,touch:event.pointerType==='touch',
+      startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,
+      startScroll:this.viewport.scrollTop,ready:event.pointerType!=='touch',dragging:false,lastX:event.clientX,lastY:event.clientY};
+    this.gesture=g;
+    if(g.touch)g.timer=setTimeout(()=>{
+      if(this.gesture===g&&this.canStart(node)&&Math.abs(this.viewport.scrollTop-g.startScroll)<2)g.ready=true;
+    },520);
+  }
+  move(event) {
+    const g=this.gesture;if(!g||g.pointerId!==event.pointerId)return;
+    g.x=event.clientX;g.y=event.clientY;
+    const distance=Math.hypot(g.x-g.startX,g.y-g.startY);
+    if(!g.ready){if(distance>10)this.cancel();return;}
+    if(!g.dragging&&distance>(g.touch?10:6)){
+      if(!this.canStart(g.node)||!this.onStart(g.id)){this.cancel();return;}
+      clearTimeout(g.timer);g.dragging=true;this.onClearCapture();
+      const rect=g.node.getBoundingClientRect();g.left=rect.left;g.top=rect.top;g.width=rect.width;g.height=rect.height;
+      const ghost=g.node.cloneNode(true);ghost.classList.add('board-drag-ghost');ghost.classList.remove('located','selected');
+      ghost.removeAttribute('id');ghost.removeAttribute('data-id');ghost.setAttribute('aria-hidden','true');ghost.inert=true;
+      Object.assign(ghost.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px',transform:'scale(1.02)'});
+      document.body.append(ghost);g.ghost=ghost;
+      this.board.classList.add('is-dragging');g.node.classList.add('is-drag-placeholder');
+      try{this.board.setPointerCapture(g.pointerId);}catch{}
+      this.tick();
     }
-    const version = ++s.revision,
-      submitted = {
-        text: note.content.text,
-        native: imNoteNativeSignature(note)
-      };
-    const edit = this.edits.get(note.uuid),
-      savedEdit = edit && imFormat.readMessages(note).find(m => m.id === edit.id && m.text === edit
-        .submittedText);
-    const heading = this.titles.get(note.uuid),
-      submittedTitleText = heading?.submittedText,
-      savedTitle = heading && submittedTitleText !== null && imFormat.readMessages(note).find(m => m.id ===
-        heading.id && imFormat.title(m) === (submittedTitleText.trim() ? submittedTitleText : ''));
-    s.pending++;
-    s.dirty = true;
-    s.error = '';
-    this.keep(s);
-    this.notify();
-    const promise = imPersistNote(note, options).then(() => {
-      s.lastAck = imConfirmedNote?.note === note && imConfirmedNote.snapshot ? imConfirmedNote.snapshot :
-        submitted;
-      if (s.remote || note.deleted) return;
-      if (version === s.revision) {
-        s.error = '';
-        s.dirty = false;
-        s.nativeRepair = false;
-        s.comparison = null;
-      }
-      const current = this.edits.get(note.uuid);
-      if (savedEdit && current?.id === savedEdit.id && current.text === savedEdit.text) this.edits.delete(
-        note.uuid);
-      const currentTitle = this.titles.get(note.uuid);
-      if (savedTitle && currentTitle?.id === savedTitle.id) {
-        if (currentTitle.text === submittedTitleText) this.titles.delete(note.uuid);
-        else currentTitle.original = imFormat.title(savedTitle);
-      }
-    }, error => {
-      if (version === s.revision) {
-        s.error = 'Could not save your changes. Your changes are retained in this editor; retry saving.';
-        s.dirty = true;
-      }
-      throw error;
-    }).finally(() => {
-      s.pending--;
-      this.keep(s);
-      this.notify();
+    if(g.dragging&&event.cancelable)event.preventDefault();
+  }
+  tick() {
+    const g=this.gesture;if(!g?.dragging)return;
+    if(!this.canContinue()){this.cancel();return;}
+    g.ghost.style.transform=`translate3d(${g.x-g.startX}px,${g.y-g.startY}px,0) scale(1.02)`;
+    const bounds=this.getBounds(),edge=54;
+    let velocity=g.y<bounds.top+edge?-Math.min(16,(bounds.top+edge-g.y)*.24):g.y>bounds.bottom-edge?Math.min(16,(g.y-bounds.bottom+edge)*.24):0;
+    const scroll=this.viewport.scrollTop;if(velocity)this.viewport.scrollTop+=velocity;
+    const scrolled=this.viewport.scrollTop!==scroll;
+    if(scrolled||Math.hypot(g.x-g.lastX,g.y-g.lastY)>3){g.dirty=true;g.lastX=g.x;g.lastY=g.y;}
+    if(g.dirty||g.pending)this.findTarget(g);
+    this.frame=requestAnimationFrame(()=>this.tick());
+  }
+  findTarget(g) {
+    const now=performance.now();
+    // Let a placement settle before its moving neighbors become new targets.
+    // Remember movement during this interval, so a new hover is not ignored.
+    if(now<(g.cooldownUntil||0)&&!g.dirty&&!g.pending)return;
+    const moved=g.dirty;g.dirty=false;
+    const layout=this.getLayout(),origin=this.board.getBoundingClientRect(),x=g.x-origin.left,y=g.y-origin.top;
+    const source=layout.byId.get(g.id);if(!source)return;
+    // Reflow can move a different card under a nearly stationary finger. It
+    // must not count as a new placement request without deliberate movement.
+    if(g.anchor&&Math.hypot(x-g.anchor.x,y-g.anchor.y)<18){g.pending=null;return;}
+    // Keep an earned hover attached to its card while that card animates.
+    if(g.pending&&!moved){
+      if(now-g.pending.since<150||now<(g.cooldownUntil||0))return;
+      const pending=g.pending;g.pending=null;g.cooldownUntil=now+280;g.anchor={x,y};
+      this.onPreview(g.id,pending.id,pending.after);return;
+    }
+    const margin=4;
+    const insideSource=x>=source.x-margin&&x<=source.x+source.width+margin&&y>=source.y-margin&&y<=source.y+source.height+margin;
+    let target=null,targetRect=null,targetInside=false,best=Infinity;
+    // Prefer the card the user actually sees beneath the pointer during motion.
+    for(const item of this.candidates(y)){
+      if(item.message.id===g.id||!this.sameSection(g.id,item.message.id))continue;
+      const visual=this.hitRect?.(item),r=visual?{x:visual.left-origin.left,y:visual.top-origin.top,width:visual.width,height:visual.height}:item;
+      const dx=Math.max(r.x-x,0,x-r.x-r.width),dy=Math.max(r.y-y,0,y-r.y-r.height);
+      const score=dx*dx+dy*dy+Math.abs(x-r.x-r.width/2)*.02+Math.abs(y-r.y-r.height/2)*.01;
+      if(score<best){best=score;target=item;targetRect=r;targetInside=dx===0&&dy===0;}
+    }
+    if(!target||(insideSource&&!targetInside)){g.pending=null;return;}
+    const middle=targetRect.y+targetRect.height/2;
+    // A dead band around the midpoint prevents tiny finger movements from
+    // alternating between the two sides of the same card.
+    let after=y>middle;
+    if(g.pending?.id===target.message.id&&Math.abs(y-middle)<14)after=g.pending.after;
+    const key=target.message.id+':'+after;
+    if(g.pending?.key!==key){g.pending={key,id:target.message.id,after,since:now};return;}
+    if(now-g.pending.since<150||now<(g.cooldownUntil||0))return;
+    g.pending=null;g.cooldownUntil=now+280;g.anchor={x,y};
+    this.onPreview(g.id,target.message.id,after);
+  }
+  clearGesture() {
+    const g=this.gesture;if(!g)return null;
+    clearTimeout(g.timer);cancelAnimationFrame(this.frame);this.frame=0;this.gesture=null;
+    try{if(this.board.hasPointerCapture(g.pointerId))this.board.releasePointerCapture(g.pointerId);}catch{}
+    this.board.classList.remove('is-dragging');
+    return g;
+  }
+  up(event) {
+    const g=this.gesture;if(!g||g.pointerId!==event.pointerId)return;
+    if(!g.dragging){this.clearGesture();return;}
+    if(!this.canContinue()){this.cancel();return;}
+    // Release commits the placeholder already shown, never an unseen new
+    // target picked from the pointer-up coordinates.
+    this.clearGesture();this.suppressUntil=performance.now()+700;this.settlingId=g.id;this.settlingGhost=g.ghost;
+    this.onDrop(g.id);
+    const slot=this.getSlot(g.id);
+    const finish=()=>{g.ghost.remove();if(this.settlingGhost===g.ghost){this.settlingId=null;this.settlingGhost=null;this.settleAnimation=null;}this.onSettled();};
+    if(!slot||matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
+    const animation=this.settleAnimation=g.ghost.animate([
+      {transform:g.ghost.style.transform,opacity:1},
+      {transform:`translate3d(${slot.left-g.left}px,${slot.top-g.top}px,0) scale(1)`,opacity:1}
+    ],{duration:280,easing:'cubic-bezier(.2,.8,.2,1)',fill:'forwards'});
+    animation.onfinish=finish;animation.oncancel=finish;
+  }
+  cancel(redraw=true) {
+    const g=this.clearGesture();if(!g)return;
+    if(g.dragging){g.ghost?.remove();this.suppressUntil=performance.now()+700;this.onCancel(redraw);}
+  }
+  reset() {
+    this.cancel();this.settleAnimation?.cancel();this.settlingGhost?.remove();this.settlingId=null;this.settlingGhost=null;
+  }
+}
+
+/* Host note updates, local session retention, and acknowledged saves. */
+function sessionEcho(s, note) {
+  const queue = imNoteSaves.get(note.uuid),
+    native = imNoteNativeSignature(note),
+    text = note.content?.text || '';
+  return [queue?.current?.snapshot, queue?.next?.snapshot, s.lastAck].some(snapshot => snapshot && snapshot
+    .text === text && (snapshot.native || imNoteNativeSignature(snapshot.item)) === native);
+}
+
+function knownSessionText(s, text) {
+  const queue = imNoteSaves.get(s.note.uuid);
+  return [s.note.content.text, s.lastHostText, s.lastAck?.text, queue?.current?.snapshot.text, queue?.next
+    ?.snapshot.text
+  ].includes(text);
+}
+
+function receiveNativeFields(s, note) {
+  const signature = imNoteNativeSignature(s.note),
+    incoming = imNoteNativeSignature(note);
+  if (s.nativeRepair && incoming !== signature && sessionEcho(s, note)) {
+    imNoteMetadataReceived(s.note, {
+      ...note,
+      isMetadataUpdate: true
     });
-    promise.catch(() => {});
-    return promise;
-  }
-  resolve(uuid, choice) {
-    const s = this.record(uuid),
-      remote = s?.remote || s?.comparison;
-    if (!s || !remote || s.pending) return null;
-    if (choice === 'remote') {
-      this.edits.delete(uuid);
-      this.titles.delete(uuid);
-      this.retained.delete(uuid);
-      if (this.active === s) this.active = null;
-      return remote;
-    }
-    if (choice !== 'local') return null;
-    imApplyNoteNative(s.note, remote);
-    s.lastHostText = remote.content.text;
-    s.comparison = remote;
-    s.remote = null;
-    s.error = '';
-    s.dirty = true;
-    const edit = this.edits.get(uuid);
-    if (edit) {
-      const messages = imFormat.readMessages(s.note);
-      if (messages.some(m => m.id === edit.id)) {
-        imFormat.write(s.note, messages.map(m => m.id === edit.id ? imFormat.editMessage(m, edit.text) : m),
-          imFormat.readSettings(s.note));
-        edit.submittedText = edit.text;
-      }
-    }
-    const heading = this.titles.get(uuid);
-    if (heading) {
-      const messages = imFormat.readMessages(s.note);
-      if (messages.some(m => m.id === heading.id)) {
-        imFormat.write(s.note, messages.map(m => m.id === heading.id ? imFormat.editMessage(m, m.text, heading.text) : m),
-          imFormat.readSettings(s.note));
-        heading.submittedText = heading.text;
-      }
-    }
-    this.keep(s);
-    imNoteUnconfirmed(s.note);
-    this.notify();
-    return s.note;
-  }
-}
-
-function ImNoteSessionNotice({
-  sessions,
-  note,
-  retry,
-  resolve
-}) {
-  const [review, setReview] = dt.useState(false), uuid = note?.uuid, s = sessions.record(uuid);
-  dt.useEffect(() => setReview(false), [uuid]);
-  if (!s || (!s.remote && !s.error)) return null;
-  const remote = s.remote || s.comparison,
-    edit = sessions.editFor(uuid),
-    heading = sessions.titleFor(uuid);
-  return x.jsxs(x.Fragment, {
-    children: [
-      x.jsxs('div', {
-        className: 'save-notice',
-        role: 'alert',
-        children: [s.remote ?
-          'Standard Notes sent a different version. Saving is paused; both versions are retained for review.' :
-          s.error,
-          !s.remote && !note.deleted && x.jsx('button', {
-            type: 'button',
-            onClick: retry,
-            children: 'Retry save'
-          }),
-          remote && x.jsx('button', {
-            type: 'button',
-            onClick: () => setReview(true),
-            children: 'Review text'
-          })
-        ]
-      }),
-      review && remote && x.jsx('div', {
-        className: 'transfer-backdrop',
-        children: x.jsxs('section', {
-          className: 'transfer-dialog',
-          role: 'dialog',
-          'aria-modal': true,
-          'aria-label': 'Review note versions',
-          onKeyDown: event => {
-            if (event.key === 'Escape') {
-              event.stopPropagation();
-              setReview(false);
-            }
-            if (event.key === 'Tab') {
-              const nodes = [...event.currentTarget.querySelectorAll(
-                  'button:not(:disabled),textarea')],
-                first = nodes[0],
-                last = nodes.at(-1);
-              if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-              } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-              }
-            }
-          },
-          children: [
-            x.jsx('h2', {
-              children: 'Review note versions'
-            }),
-            x.jsx('p', {
-              children: 'Copy either version before choosing. Already-sent saves must finish before a version can be chosen.'
-            }),
-            x.jsx(ImPrivateTextarea, {
-              readOnly: true,
-              'aria-label': 'Current local note text',
-              value: s.note.content.text,
-              autoFocus: true
-            }),
-            edit && x.jsx(ImPrivateTextarea, {
-              readOnly: true,
-              'aria-label': 'Unfinished message edit',
-              value: edit.text
-            }),
-            heading && x.jsx(ImPrivateTextarea, {
-              readOnly: true,
-              'aria-label': 'Unfinished title',
-              value: heading.text
-            }),
-            x.jsx(ImPrivateTextarea, {
-              readOnly: true,
-              'aria-label': 'Standard Notes version',
-              value: remote.content.text
-            }),
-            x.jsxs('div', {
-              className: 'transfer-actions',
-              children: [
-                x.jsx('button', {
-                  type: 'button',
-                  onClick: () => setReview(false),
-                  children: 'Close'
-                }),
-                x.jsx('button', {
-                  type: 'button',
-                  disabled: !!s.pending,
-                  onClick: () => {
-                    if (window.confirm(
-                        'Use the Standard Notes version and discard the local changes shown here?'
-                        )) {
-                      resolve('remote');
-                      setReview(false);
-                    }
-                  },
-                  children: 'Use Standard Notes version'
-                }),
-                x.jsx('button', {
-                  type: 'button',
-                  disabled: !!s.pending,
-                  onClick: () => {
-                    if (window.confirm(
-                        'Save the local version over the Standard Notes version shown here?'
-                        )) {
-                      resolve('local');
-                      setReview(false);
-                    }
-                  },
-                  children: 'Save my local version'
-                })
-              ]
-            })
-          ]
-        })
-      })
-    ]
-  });
-}
-
-/* One validated click per touch, shared by the mounted rows of this scroller.
- * Native touch clicks can be retargeted or have detail=0 in WebViews. Keep the
- * original hit-tested row until the click, rather than changing layout at up.
- * Gesture state is transient RAM only; keyboard and real mouse input reset it. */
-function ImSelectionRow({id,selecting,toggle,scroller,className,style,children}){
- const hit=event=>{
-  const row=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-selection-row]');
-  return row&&scroller.current?.contains(row)?row:null;
- };
- const cancel=()=>{
-  const state=scroller.current?.imSelectionTouch;
-  if(state){state.until=performance.now()+800;if(state.gesture){state.gesture.cancelled=true;state.gesture.row=null;}}
- };
- const reset=()=>{if(scroller.current)delete scroller.current.imSelectionTouch;};
- return x.jsx('div',{'data-selection-row':id,className:className+(selecting?' selection-touch-row':''),style,
-  onPointerDownCapture:event=>{
-   if(event.pointerType==='mouse'){reset();return;}
-   if(event.pointerType!=='touch')return;
-   if(!selecting){reset();return;}
-   if(event.isPrimary===false){cancel();return;}
-   const row=hit(event),list=scroller.current;if(!list)return;
-   list.imSelectionTouch={until:performance.now()+800,gesture:{pointer:event.pointerId,id:row?.dataset.selectionRow,row,x:event.clientX,y:event.clientY,top:list.scrollTop,phase:'down',cancelled:!row}};
-  },
-  onPointerMoveCapture:event=>{const g=scroller.current?.imSelectionTouch?.gesture;if(g&&event.pointerId===g.pointer&&Math.hypot(event.clientX-g.x,event.clientY-g.y)>10)cancel();},
-  onPointerCancelCapture:cancel,
-  onLostPointerCapture:event=>{if(scroller.current?.imSelectionTouch?.gesture?.phase==='down')cancel();},
-  onPointerUpCapture:event=>{
-   const list=scroller.current,state=list?.imSelectionTouch,g=state?.gesture;
-   if(event.pointerType!=='touch'||!g||event.pointerId!==g.pointer)return;
-   g.phase='up';g.ended=performance.now();state.until=g.ended+800;
-   g.valid=!g.cancelled&&g.row?.isConnected&&hit(event)?.dataset.selectionRow===g.id&&Math.hypot(event.clientX-g.x,event.clientY-g.y)<=10&&Math.abs(list.scrollTop-g.top)<=2;
-   if(!g.valid)g.row=null;
-   // Let the browser produce its normal click. The capture handler below is
-   // the only selection action, so there is no release/click double toggle.
-  },
-  onKeyDownCapture:event=>{if(event.key==='Enter'||event.key===' ')reset();},
-  onClickCapture:event=>{
-   const list=scroller.current,state=list?.imSelectionTouch,g=state?.gesture,native=event.nativeEvent;
-   const touch=native.pointerType==='touch'||native.sourceCapabilities?.firesTouchEvents,recent=state&&performance.now()<state.until;
-   if(touch||recent){
-    if(!selecting&&!recent)return;
-    event.preventDefault();event.stopPropagation();
-    if(selecting&&g?.phase==='up'&&g.valid&&!g.consumed&&g.row?.isConnected&&list.contains(g.row)&&performance.now()-g.ended<800&&Math.abs(list.scrollTop-g.top)<=2){g.consumed=true;g.row=null;toggle(g.id);}
     return;
-   }
-   if(!selecting)return;
-   event.preventDefault();event.stopPropagation();toggle(id);
-  },children});
-}
-
-/* React hosts the same native date picker used by Mosaic. */
-function ImDatePicker({jump,close}){
- const root=dt.useRef(null),live=dt.useRef(null);live.current={jump,close};
- dt.useLayoutEffect(()=>{const panel=imCreateDateJumpPanel({onJump:v=>live.current.jump(v),onClose:()=>live.current.close()});root.current.replaceChildren(panel);panel.openPicker();return()=>panel.remove();},[]);
- return x.jsx('div',{ref:root});
-}
-function ImSearchRow({query,change,disabled,jumpToDate,dateOpen,setDateOpen}){
- const row=dt.useRef(null);
- dt.useLayoutEffect(()=>{const fit=imWatchSearchPanel(row.current.closest('.search-tags-panel'));return()=>fit.destroy();},[]);
- return x.jsxs(x.Fragment,{children:[
-  x.jsxs('div',{ref:row,className:'ui-search-row',children:[x.jsx(ImPrivateInput,{value:query,onChange:e=>change(e.target.value),placeholder:'Search this note','aria-label':'Search messages',disabled}),x.jsx('button',{type:'button',className:'ui-search-filters','aria-label':'Jump to date',title:'Jump to date','aria-expanded':dateOpen,'aria-controls':'date-picker',disabled,onClick:()=>setDateOpen(!dateOpen),children:x.jsx(ImToolbarIcon,{name:'calendarSearch'})})]}),
-  dateOpen&&x.jsx(ImDatePicker,{jump:jumpToDate,close:()=>setDateOpen(false)})
- ]});
-}
-
-(function(){const Z=document.createElement("link").relList;if(Z&&Z.supports&&Z.supports("modulepreload"))return;for(const H of document.querySelectorAll('link[rel="modulepreload"]'))y(H);new MutationObserver(H=>{for(const C of H)if(C.type==="childList")for(const $ of C.addedNodes)$.tagName==="LINK"&&$.rel==="modulepreload"&&y($)}).observe(document,{childList:!0,subtree:!0});function q(H){const C={};return H.integrity&&(C.integrity=H.integrity),H.referrerPolicy&&(C.referrerPolicy=H.referrerPolicy),H.crossOrigin==="use-credentials"?C.credentials="include":H.crossOrigin==="anonymous"?C.credentials="omit":C.credentials="same-origin",C}function y(H){if(H.ep)return;H.ep=!0;const C=q(H);fetch(H.href,C)}})();function Bm(M){return M&&M.__esModule&&Object.prototype.hasOwnProperty.call(M,"default")?M.default:M}var sf={exports:{}},Nu={};/**
- * @license React
- * react-jsx-runtime.production.js
- *
- * Copyright (c) Meta Platforms, Inc. and affiliates.
- *
- * This source code is licensed under the MIT license found in the
- * LICENSE file in the root directory of this source tree.
- */var rd;function Gm(){if(rd)return Nu;rd=1;var M=Symbol.for("react.transitional.element"),Z=Symbol.for("react.fragment");function q(y,H,C){var $=null;if(C!==void 0&&($=""+C),H.key!==void 0&&($=""+H.key),"key"in H){C={};for(var qt in H)qt!=="key"&&(C[qt]=H[qt])}else C=H;return H=C.ref,{$$typeof:M,type:y,key:$,ref:H!==void 0?H:null,props:C}}return Nu.Fragment=Z,Nu.jsx=q,Nu.jsxs=q,Nu}var dd;function Xm(){return dd||(dd=1,sf.exports=Gm()),sf.exports}var x=Xm(),of={exports:{}},I={};/**
- * @license React
- * react.production.js
- *
- * Copyright (c) Meta Platforms, Inc. and affiliates.
- *
- * This source code is licensed under the MIT license found in the
- * LICENSE file in the root directory of this source tree.
- */var hd;function Qm(){if(hd)return I;hd=1;var M=Symbol.for("react.transitional.element"),Z=Symbol.for("react.portal"),q=Symbol.for("react.fragment"),y=Symbol.for("react.strict_mode"),H=Symbol.for("react.profiler"),C=Symbol.for("react.consumer"),$=Symbol.for("react.context"),qt=Symbol.for("react.forward_ref"),Q=Symbol.for("react.suspense"),D=Symbol.for("react.memo"),X=Symbol.for("react.lazy"),ft=Symbol.iterator;function et(s){return s===null||typeof s!="object"?null:(s=ft&&s[ft]||s["@@iterator"],typeof s=="function"?s:null)}var P={isMounted:function(){return!1},enqueueForceUpdate:function(){},enqueueReplaceState:function(){},enqueueSetState:function(){}},At=Object.assign,Qt={};function zt(s,z,Y){this.props=s,this.context=z,this.refs=Qt,this.updater=Y||P}zt.prototype.isReactComponent={},zt.prototype.setState=function(s,z){if(typeof s!="object"&&typeof s!="function"&&s!=null)throw Error("takes an object of state variables to update or a function which returns an object of state variables.");this.updater.enqueueSetState(this,s,z,"setState")},zt.prototype.forceUpdate=function(s){this.updater.enqueueForceUpdate(this,s,"forceUpdate")};function Jt(){}Jt.prototype=zt.prototype;function Mt(s,z,Y){this.props=s,this.context=z,this.refs=Qt,this.updater=Y||P}var F=Mt.prototype=new Jt;F.constructor=Mt,At(F,zt.prototype),F.isPureReactComponent=!0;var Zt=Array.isArray,tt={H:null,A:null,T:null,S:null,V:null},_t=Object.prototype.hasOwnProperty;function Et(s,z,Y,j,L,it){return Y=it.ref,{$$typeof:M,type:s,key:z,ref:Y!==void 0?Y:null,props:it}}function Nt(s,z){return Et(s.type,z,void 0,void 0,void 0,s.props)}function Ft(s){return typeof s=="object"&&s!==null&&s.$$typeof===M}function vt(s){var z={"=":"=0",":":"=2"};return"$"+s.replace(/[=:]/g,function(Y){return z[Y]})}var el=/\/+/g;function p(s,z){return typeof s=="object"&&s!==null&&s.key!=null?vt(""+s.key):z.toString(36)}function b(){}function _(s){switch(s.status){case"fulfilled":return s.value;case"rejected":throw s.reason;default:switch(typeof s.status=="string"?s.then(b,b):(s.status="pending",s.then(function(z){s.status==="pending"&&(s.status="fulfilled",s.value=z)},function(z){s.status==="pending"&&(s.status="rejected",s.reason=z)})),s.status){case"fulfilled":return s.value;case"rejected":throw s.reason}}throw s}function U(s,z,Y,j,L){var it=typeof s;(it==="undefined"||it==="boolean")&&(s=null);var J=!1;if(s===null)J=!0;else switch(it){case"bigint":case"string":case"number":J=!0;break;case"object":switch(s.$$typeof){case M:case Z:J=!0;break;case X:return J=s._init,U(J(s._payload),z,Y,j,L)}}if(J)return L=L(s),J=j===""?"."+p(s,0):j,Zt(L)?(Y="",J!=null&&(Y=J.replace(el,"$&/")+"/"),U(L,z,Y,"",function(Rl){return Rl})):L!=null&&(Ft(L)&&(L=Nt(L,Y+(L.key==null||s&&s.key===L.key?"":(""+L.key).replace(el,"$&/")+"/")+J)),z.push(L)),1;J=0;var It=j===""?".":j+":";if(Zt(s))for(var pt=0;pt<s.length;pt++)j=s[pt],it=It+p(j,pt),J+=U(j,z,Y,it,L);else if(pt=et(s),typeof pt=="function")for(s=pt.call(s),pt=0;!(j=s.next()).done;)j=j.value,it=It+p(j,pt++),J+=U(j,z,Y,it,L);else if(it==="object"){if(typeof s.then=="function")return U(_(s),z,Y,j,L);throw z=String(s),Error("Objects are not valid as a React child (found: "+(z==="[object Object]"?"object with keys {"+Object.keys(s).join(", ")+"}":z)+"). If you meant to render a collection of children, use an array instead.")}return J}function o(s,z,Y){if(s==null)return s;var j=[],L=0;return U(s,j,"","",function(it){return z.call(Y,it,L++)}),j}function E(s){if(s._status===-1){var z=s._result;z=z(),z.then(function(Y){(s._status===0||s._status===-1)&&(s._status=1,s._result=Y)},function(Y){(s._status===0||s._status===-1)&&(s._status=2,s._result=Y)}),s._status===-1&&(s._status=0,s._result=z)}if(s._status===1)return s._result.default;throw s._result}var N=typeof reportError=="function"?reportError:function(s){if(typeof window=="object"&&typeof window.ErrorEvent=="function"){var z=new window.ErrorEvent("error",{bubbles:!0,cancelable:!0,message:typeof s=="object"&&s!==null&&typeof s.message=="string"?String(s.message):String(s),error:s});if(!window.dispatchEvent(z))return}else if(typeof process=="object"&&typeof process.emit=="function"){process.emit("uncaughtException",s);return}console.error(s)};function W(){}return I.Children={map:o,forEach:function(s,z,Y){o(s,function(){z.apply(this,arguments)},Y)},count:function(s){var z=0;return o(s,function(){z++}),z},toArray:function(s){return o(s,function(z){return z})||[]},only:function(s){if(!Ft(s))throw Error("React.Children.only expected to receive a single React element child.");return s}},I.Component=zt,I.Fragment=q,I.Profiler=H,I.PureComponent=Mt,I.StrictMode=y,I.Suspense=Q,I.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE=tt,I.__COMPILER_RUNTIME={__proto__:null,c:function(s){return tt.H.useMemoCache(s)}},I.cache=function(s){return function(){return s.apply(null,arguments)}},I.cloneElement=function(s,z,Y){if(s==null)throw Error("The argument must be a React element, but you passed "+s+".");var j=At({},s.props),L=s.key,it=void 0;if(z!=null)for(J in z.ref!==void 0&&(it=void 0),z.key!==void 0&&(L=""+z.key),z)!_t.call(z,J)||J==="key"||J==="__self"||J==="__source"||J==="ref"&&z.ref===void 0||(j[J]=z[J]);var J=arguments.length-2;if(J===1)j.children=Y;else if(1<J){for(var It=Array(J),pt=0;pt<J;pt++)It[pt]=arguments[pt+2];j.children=It}return Et(s.type,L,void 0,void 0,it,j)},I.createContext=function(s){return s={$$typeof:$,_currentValue:s,_currentValue2:s,_threadCount:0,Provider:null,Consumer:null},s.Provider=s,s.Consumer={$$typeof:C,_context:s},s},I.createElement=function(s,z,Y){var j,L={},it=null;if(z!=null)for(j in z.key!==void 0&&(it=""+z.key),z)_t.call(z,j)&&j!=="key"&&j!=="__self"&&j!=="__source"&&(L[j]=z[j]);var J=arguments.length-2;if(J===1)L.children=Y;else if(1<J){for(var It=Array(J),pt=0;pt<J;pt++)It[pt]=arguments[pt+2];L.children=It}if(s&&s.defaultProps)for(j in J=s.defaultProps,J)L[j]===void 0&&(L[j]=J[j]);return Et(s,it,void 0,void 0,null,L)},I.createRef=function(){return{current:null}},I.forwardRef=function(s){return{$$typeof:qt,render:s}},I.isValidElement=Ft,I.lazy=function(s){return{$$typeof:X,_payload:{_status:-1,_result:s},_init:E}},I.memo=function(s,z){return{$$typeof:D,type:s,compare:z===void 0?null:z}},I.startTransition=function(s){var z=tt.T,Y={};tt.T=Y;try{var j=s(),L=tt.S;L!==null&&L(Y,j),typeof j=="object"&&j!==null&&typeof j.then=="function"&&j.then(W,N)}catch(it){N(it)}finally{tt.T=z}},I.unstable_useCacheRefresh=function(){return tt.H.useCacheRefresh()},I.use=function(s){return tt.H.use(s)},I.useActionState=function(s,z,Y){return tt.H.useActionState(s,z,Y)},I.useCallback=function(s,z){return tt.H.useCallback(s,z)},I.useContext=function(s){return tt.H.useContext(s)},I.useDebugValue=function(){},I.useDeferredValue=function(s,z){return tt.H.useDeferredValue(s,z)},I.useEffect=function(s,z,Y){var j=tt.H;if(typeof Y=="function")throw Error("useEffect CRUD overload is not enabled in this build of React.");return j.useEffect(s,z)},I.useId=function(){return tt.H.useId()},I.useImperativeHandle=function(s,z,Y){return tt.H.useImperativeHandle(s,z,Y)},I.useInsertionEffect=function(s,z){return tt.H.useInsertionEffect(s,z)},I.useLayoutEffect=function(s,z){return tt.H.useLayoutEffect(s,z)},I.useMemo=function(s,z){return tt.H.useMemo(s,z)},I.useOptimistic=function(s,z){return tt.H.useOptimistic(s,z)},I.useReducer=function(s,z,Y){return tt.H.useReducer(s,z,Y)},I.useRef=function(s){return tt.H.useRef(s)},I.useState=function(s){return tt.H.useState(s)},I.useSyncExternalStore=function(s,z,Y){return tt.H.useSyncExternalStore(s,z,Y)},I.useTransition=function(){return tt.H.useTransition()},I.version="19.1.0",I}var md;function bf(){return md||(md=1,of.exports=Qm()),of.exports}var dt=bf(),rf={exports:{}},xu={},df={exports:{}},hf={};/**
- * @license React
- * scheduler.production.js
- *
- * Copyright (c) Meta Platforms, Inc. and affiliates.
- *
- * This source code is licensed under the MIT license found in the
- * LICENSE file in the root directory of this source tree.
- */var vd;function Zm(){return vd||(vd=1,(function(M){function Z(o,E){var N=o.length;o.push(E);t:for(;0<N;){var W=N-1>>>1,s=o[W];if(0<H(s,E))o[W]=E,o[N]=s,N=W;else break t}}function q(o){return o.length===0?null:o[0]}function y(o){if(o.length===0)return null;var E=o[0],N=o.pop();if(N!==E){o[0]=N;t:for(var W=0,s=o.length,z=s>>>1;W<z;){var Y=2*(W+1)-1,j=o[Y],L=Y+1,it=o[L];if(0>H(j,N))L<s&&0>H(it,j)?(o[W]=it,o[L]=N,W=L):(o[W]=j,o[Y]=N,W=Y);else if(L<s&&0>H(it,N))o[W]=it,o[L]=N,W=L;else break t}}return E}function H(o,E){var N=o.sortIndex-E.sortIndex;return N!==0?N:o.id-E.id}if(M.unstable_now=void 0,typeof performance=="object"&&typeof performance.now=="function"){var C=performance;M.unstable_now=function(){return C.now()}}else{var $=Date,qt=$.now();M.unstable_now=function(){return $.now()-qt}}var Q=[],D=[],X=1,ft=null,et=3,P=!1,At=!1,Qt=!1,zt=!1,Jt=typeof setTimeout=="function"?setTimeout:null,Mt=typeof clearTimeout=="function"?clearTimeout:null,F=typeof setImmediate<"u"?setImmediate:null;function Zt(o){for(var E=q(D);E!==null;){if(E.callback===null)y(D);else if(E.startTime<=o)y(D),E.sortIndex=E.expirationTime,Z(Q,E);else break;E=q(D)}}function tt(o){if(Qt=!1,Zt(o),!At)if(q(Q)!==null)At=!0,_t||(_t=!0,p());else{var E=q(D);E!==null&&U(tt,E.startTime-o)}}var _t=!1,Et=-1,Nt=5,Ft=-1;function vt(){return zt?!0:!(M.unstable_now()-Ft<Nt)}function el(){if(zt=!1,_t){var o=M.unstable_now();Ft=o;var E=!0;try{t:{At=!1,Qt&&(Qt=!1,Mt(Et),Et=-1),P=!0;var N=et;try{l:{for(Zt(o),ft=q(Q);ft!==null&&!(ft.expirationTime>o&&vt());){var W=ft.callback;if(typeof W=="function"){ft.callback=null,et=ft.priorityLevel;var s=W(ft.expirationTime<=o);if(o=M.unstable_now(),typeof s=="function"){ft.callback=s,Zt(o),E=!0;break l}ft===q(Q)&&y(Q),Zt(o)}else y(Q);ft=q(Q)}if(ft!==null)E=!0;else{var z=q(D);z!==null&&U(tt,z.startTime-o),E=!1}}break t}finally{ft=null,et=N,P=!1}E=void 0}}finally{E?p():_t=!1}}}var p;if(typeof F=="function")p=function(){F(el)};else if(typeof MessageChannel<"u"){var b=new MessageChannel,_=b.port2;b.port1.onmessage=el,p=function(){_.postMessage(null)}}else p=function(){Jt(el,0)};function U(o,E){Et=Jt(function(){o(M.unstable_now())},E)}M.unstable_IdlePriority=5,M.unstable_ImmediatePriority=1,M.unstable_LowPriority=4,M.unstable_NormalPriority=3,M.unstable_Profiling=null,M.unstable_UserBlockingPriority=2,M.unstable_cancelCallback=function(o){o.callback=null},M.unstable_forceFrameRate=function(o){0>o||125<o?console.error("forceFrameRate takes a positive int between 0 and 125, forcing frame rates higher than 125 fps is not supported"):Nt=0<o?Math.floor(1e3/o):5},M.unstable_getCurrentPriorityLevel=function(){return et},M.unstable_next=function(o){switch(et){case 1:case 2:case 3:var E=3;break;default:E=et}var N=et;et=E;try{return o()}finally{et=N}},M.unstable_requestPaint=function(){zt=!0},M.unstable_runWithPriority=function(o,E){switch(o){case 1:case 2:case 3:case 4:case 5:break;default:o=3}var N=et;et=o;try{return E()}finally{et=N}},M.unstable_scheduleCallback=function(o,E,N){var W=M.unstable_now();switch(typeof N=="object"&&N!==null?(N=N.delay,N=typeof N=="number"&&0<N?W+N:W):N=W,o){case 1:var s=-1;break;case 2:s=250;break;case 5:s=1073741823;break;case 4:s=1e4;break;default:s=5e3}return s=N+s,o={id:X++,callback:E,priorityLevel:o,startTime:N,expirationTime:s,sortIndex:-1},N>W?(o.sortIndex=N,Z(D,o),q(Q)===null&&o===q(D)&&(Qt?(Mt(Et),Et=-1):Qt=!0,U(tt,N-W))):(o.sortIndex=s,Z(Q,o),At||P||(At=!0,_t||(_t=!0,p()))),o},M.unstable_shouldYield=vt,M.unstable_wrapCallback=function(o){var E=et;return function(){var N=et;et=E;try{return o.apply(this,arguments)}finally{et=N}}}})(hf)),hf}var yd;function Lm(){return yd||(yd=1,df.exports=Zm()),df.exports}var mf={exports:{}},ll={};/**
- * @license React
- * react-dom.production.js
- *
- * Copyright (c) Meta Platforms, Inc. and affiliates.
- *
- * This source code is licensed under the MIT license found in the
- * LICENSE file in the root directory of this source tree.
- */var gd;function Vm(){if(gd)return ll;gd=1;var M=bf();function Z(Q){var D="https://react.dev/errors/"+Q;if(1<arguments.length){D+="?args[]="+encodeURIComponent(arguments[1]);for(var X=2;X<arguments.length;X++)D+="&args[]="+encodeURIComponent(arguments[X])}return"Minified React error #"+Q+"; visit "+D+" for the full message or use the non-minified dev environment for full errors and additional helpful warnings."}function q(){}var y={d:{f:q,r:function(){throw Error(Z(522))},D:q,C:q,L:q,m:q,X:q,S:q,M:q},p:0,findDOMNode:null},H=Symbol.for("react.portal");function C(Q,D,X){var ft=3<arguments.length&&arguments[3]!==void 0?arguments[3]:null;return{$$typeof:H,key:ft==null?null:""+ft,children:Q,containerInfo:D,implementation:X}}var $=M.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;function qt(Q,D){if(Q==="font")return"";if(typeof D=="string")return D==="use-credentials"?D:""}return ll.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE=y,ll.createPortal=function(Q,D){var X=2<arguments.length&&arguments[2]!==void 0?arguments[2]:null;if(!D||D.nodeType!==1&&D.nodeType!==9&&D.nodeType!==11)throw Error(Z(299));return C(Q,D,null,X)},ll.flushSync=function(Q){var D=$.T,X=y.p;try{if($.T=null,y.p=2,Q)return Q()}finally{$.T=D,y.p=X,y.d.f()}},ll.preconnect=function(Q,D){typeof Q=="string"&&(D?(D=D.crossOrigin,D=typeof D=="string"?D==="use-credentials"?D:"":void 0):D=null,y.d.C(Q,D))},ll.prefetchDNS=function(Q){typeof Q=="string"&&y.d.D(Q)},ll.preinit=function(Q,D){if(typeof Q=="string"&&D&&typeof D.as=="string"){var X=D.as,ft=qt(X,D.crossOrigin),et=typeof D.integrity=="string"?D.integrity:void 0,P=typeof D.fetchPriority=="string"?D.fetchPriority:void 0;X==="style"?y.d.S(Q,typeof D.precedence=="string"?D.precedence:void 0,{crossOrigin:ft,integrity:et,fetchPriority:P}):X==="script"&&y.d.X(Q,{crossOrigin:ft,integrity:et,fetchPriority:P,nonce:typeof D.nonce=="string"?D.nonce:void 0})}},ll.preinitModule=function(Q,D){if(typeof Q=="string")if(typeof D=="object"&&D!==null){if(D.as==null||D.as==="script"){var X=qt(D.as,D.crossOrigin);y.d.M(Q,{crossOrigin:X,integrity:typeof D.integrity=="string"?D.integrity:void 0,nonce:typeof D.nonce=="string"?D.nonce:void 0})}}else D==null&&y.d.M(Q)},ll.preload=function(Q,D){if(typeof Q=="string"&&typeof D=="object"&&D!==null&&typeof D.as=="string"){var X=D.as,ft=qt(X,D.crossOrigin);y.d.L(Q,X,{crossOrigin:ft,integrity:typeof D.integrity=="string"?D.integrity:void 0,nonce:typeof D.nonce=="string"?D.nonce:void 0,type:typeof D.type=="string"?D.type:void 0,fetchPriority:typeof D.fetchPriority=="string"?D.fetchPriority:void 0,referrerPolicy:typeof D.referrerPolicy=="string"?D.referrerPolicy:void 0,imageSrcSet:typeof D.imageSrcSet=="string"?D.imageSrcSet:void 0,imageSizes:typeof D.imageSizes=="string"?D.imageSizes:void 0,media:typeof D.media=="string"?D.media:void 0})}},ll.preloadModule=function(Q,D){if(typeof Q=="string")if(D){var X=qt(D.as,D.crossOrigin);y.d.m(Q,{as:typeof D.as=="string"&&D.as!=="script"?D.as:void 0,crossOrigin:X,integrity:typeof D.integrity=="string"?D.integrity:void 0})}else y.d.m(Q)},ll.requestFormReset=function(Q){y.d.r(Q)},ll.unstable_batchedUpdates=function(Q,D){return Q(D)},ll.useFormState=function(Q,D,X){return $.H.useFormState(Q,D,X)},ll.useFormStatus=function(){return $.H.useHostTransitionStatus()},ll.version="19.1.0",ll}var Sd;function Km(){if(Sd)return mf.exports;Sd=1;function M(){if(!(typeof __REACT_DEVTOOLS_GLOBAL_HOOK__>"u"||typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE!="function"))try{__REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE(M)}catch(Z){console.error(Z)}}return M(),mf.exports=Vm(),mf.exports}/**
- * @license React
- * react-dom-client.production.js
- *
- * Copyright (c) Meta Platforms, Inc. and affiliates.
- *
- * This source code is licensed under the MIT license found in the
- * LICENSE file in the root directory of this source tree.
- */var bd;function wm(){if(bd)return xu;bd=1;var M=Lm(),Z=bf(),q=Km();function y(t){var l="https://react.dev/errors/"+t;if(1<arguments.length){l+="?args[]="+encodeURIComponent(arguments[1]);for(var e=2;e<arguments.length;e++)l+="&args[]="+encodeURIComponent(arguments[e])}return"Minified React error #"+t+"; visit "+l+" for the full message or use the non-minified dev environment for full errors and additional helpful warnings."}function H(t){return!(!t||t.nodeType!==1&&t.nodeType!==9&&t.nodeType!==11)}function C(t){var l=t,e=t;if(t.alternate)for(;l.return;)l=l.return;else{t=l;do l=t,(l.flags&4098)!==0&&(e=l.return),t=l.return;while(t)}return l.tag===3?e:null}function $(t){if(t.tag===13){var l=t.memoizedState;if(l===null&&(t=t.alternate,t!==null&&(l=t.memoizedState)),l!==null)return l.dehydrated}return null}function qt(t){if(C(t)!==t)throw Error(y(188))}function Q(t){var l=t.alternate;if(!l){if(l=C(t),l===null)throw Error(y(188));return l!==t?null:t}for(var e=t,a=l;;){var u=e.return;if(u===null)break;var n=u.alternate;if(n===null){if(a=u.return,a!==null){e=a;continue}break}if(u.child===n.child){for(n=u.child;n;){if(n===e)return qt(u),t;if(n===a)return qt(u),l;n=n.sibling}throw Error(y(188))}if(e.return!==a.return)e=u,a=n;else{for(var i=!1,c=u.child;c;){if(c===e){i=!0,e=u,a=n;break}if(c===a){i=!0,a=u,e=n;break}c=c.sibling}if(!i){for(c=n.child;c;){if(c===e){i=!0,e=n,a=u;break}if(c===a){i=!0,a=n,e=u;break}c=c.sibling}if(!i)throw Error(y(189))}}if(e.alternate!==a)throw Error(y(190))}if(e.tag!==3)throw Error(y(188));return e.stateNode.current===e?t:l}function D(t){var l=t.tag;if(l===5||l===26||l===27||l===6)return t;for(t=t.child;t!==null;){if(l=D(t),l!==null)return l;t=t.sibling}return null}var X=Object.assign,ft=Symbol.for("react.element"),et=Symbol.for("react.transitional.element"),P=Symbol.for("react.portal"),At=Symbol.for("react.fragment"),Qt=Symbol.for("react.strict_mode"),zt=Symbol.for("react.profiler"),Jt=Symbol.for("react.provider"),Mt=Symbol.for("react.consumer"),F=Symbol.for("react.context"),Zt=Symbol.for("react.forward_ref"),tt=Symbol.for("react.suspense"),_t=Symbol.for("react.suspense_list"),Et=Symbol.for("react.memo"),Nt=Symbol.for("react.lazy"),Ft=Symbol.for("react.activity"),vt=Symbol.for("react.memo_cache_sentinel"),el=Symbol.iterator;function p(t){return t===null||typeof t!="object"?null:(t=el&&t[el]||t["@@iterator"],typeof t=="function"?t:null)}var b=Symbol.for("react.client.reference");function _(t){if(t==null)return null;if(typeof t=="function")return t.$$typeof===b?null:t.displayName||t.name||null;if(typeof t=="string")return t;switch(t){case At:return"Fragment";case zt:return"Profiler";case Qt:return"StrictMode";case tt:return"Suspense";case _t:return"SuspenseList";case Ft:return"Activity"}if(typeof t=="object")switch(t.$$typeof){case P:return"Portal";case F:return(t.displayName||"Context")+".Provider";case Mt:return(t._context.displayName||"Context")+".Consumer";case Zt:var l=t.render;return t=t.displayName,t||(t=l.displayName||l.name||"",t=t!==""?"ForwardRef("+t+")":"ForwardRef"),t;case Et:return l=t.displayName||null,l!==null?l:_(t.type)||"Memo";case Nt:l=t._payload,t=t._init;try{return _(t(l))}catch{}}return null}var U=Array.isArray,o=Z.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,E=q.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,N={pending:!1,data:null,method:null,action:null},W=[],s=-1;function z(t){return{current:t}}function Y(t){0>s||(t.current=W[s],W[s]=null,s--)}function j(t,l){s++,W[s]=t.current,t.current=l}var L=z(null),it=z(null),J=z(null),It=z(null);function pt(t,l){switch(j(J,l),j(it,t),j(L,null),l.nodeType){case 9:case 11:t=(t=l.documentElement)&&(t=t.namespaceURI)?Gr(t):0;break;default:if(t=l.tagName,l=l.namespaceURI)l=Gr(l),t=Xr(l,t);else switch(t){case"svg":t=1;break;case"math":t=2;break;default:t=0}}Y(L),j(L,t)}function Rl(){Y(L),Y(it),Y(J)}function Ra(t){t.memoizedState!==null&&j(It,t);var l=L.current,e=Xr(l,t.type);l!==e&&(j(it,t),j(L,e))}function $l(t){it.current===t&&(Y(L),Y(it)),It.current===t&&(Y(It),Du._currentValue=N)}var Ua=Object.prototype.hasOwnProperty,Na=M.unstable_scheduleCallback,xa=M.unstable_cancelCallback,wn=M.unstable_shouldYield,Jn=M.unstable_requestPaint,ul=M.unstable_now,kn=M.unstable_getCurrentPriorityLevel,Hu=M.unstable_ImmediatePriority,Qe=M.unstable_UserBlockingPriority,pe=M.unstable_NormalPriority,Wn=M.unstable_LowPriority,Ha=M.unstable_IdlePriority,$n=M.log,ja=M.unstable_setDisableYieldValue,Te=null,h=null;function R(t){if(typeof $n=="function"&&ja(t),h&&typeof h.setStrictMode=="function")try{h.setStrictMode(Te,t)}catch{}}var B=Math.clz32?Math.clz32:Ee,ot=Math.log,xt=Math.LN2;function Ee(t){return t>>>=0,t===0?32:31-(ot(t)/xt|0)|0}var Ht=256,Ze=4194304;function Ae(t){var l=t&42;if(l!==0)return l;switch(t&-t){case 1:return 1;case 2:return 2;case 4:return 4;case 8:return 8;case 16:return 16;case 32:return 32;case 64:return 64;case 128:return 128;case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:return t&4194048;case 4194304:case 8388608:case 16777216:case 33554432:return t&62914560;case 67108864:return 67108864;case 134217728:return 134217728;case 268435456:return 268435456;case 536870912:return 536870912;case 1073741824:return 0;default:return t}}function ju(t,l,e){var a=t.pendingLanes;if(a===0)return 0;var u=0,n=t.suspendedLanes,i=t.pingedLanes;t=t.warmLanes;var c=a&134217727;return c!==0?(a=c&~n,a!==0?u=Ae(a):(i&=c,i!==0?u=Ae(i):e||(e=c&~t,e!==0&&(u=Ae(e))))):(c=a&~n,c!==0?u=Ae(c):i!==0?u=Ae(i):e||(e=a&~t,e!==0&&(u=Ae(e)))),u===0?0:l!==0&&l!==u&&(l&n)===0&&(n=u&-u,e=l&-l,n>=e||n===32&&(e&4194048)!==0)?l:u}function Ca(t,l){return(t.pendingLanes&~(t.suspendedLanes&~t.pingedLanes)&l)===0}function Od(t,l){switch(t){case 1:case 2:case 4:case 8:case 64:return l+250;case 16:case 32:case 128:case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:return l+5e3;case 4194304:case 8388608:case 16777216:case 33554432:return-1;case 67108864:case 134217728:case 268435456:case 536870912:case 1073741824:return-1;default:return-1}}function Tf(){var t=Ht;return Ht<<=1,(Ht&4194048)===0&&(Ht=256),t}function Ef(){var t=Ze;return Ze<<=1,(Ze&62914560)===0&&(Ze=4194304),t}function Fn(t){for(var l=[],e=0;31>e;e++)l.push(t);return l}function qa(t,l){t.pendingLanes|=l,l!==268435456&&(t.suspendedLanes=0,t.pingedLanes=0,t.warmLanes=0)}function Dd(t,l,e,a,u,n){var i=t.pendingLanes;t.pendingLanes=e,t.suspendedLanes=0,t.pingedLanes=0,t.warmLanes=0,t.expiredLanes&=e,t.entangledLanes&=e,t.errorRecoveryDisabledLanes&=e,t.shellSuspendCounter=0;var c=t.entanglements,f=t.expirationTimes,v=t.hiddenUpdates;for(e=i&~e;0<e;){var T=31-B(e),O=1<<T;c[T]=0,f[T]=-1;var g=v[T];if(g!==null)for(v[T]=null,T=0;T<g.length;T++){var S=g[T];S!==null&&(S.lane&=-536870913)}e&=~O}a!==0&&Af(t,a,0),n!==0&&u===0&&t.tag!==0&&(t.suspendedLanes|=n&~(i&~l))}function Af(t,l,e){t.pendingLanes|=l,t.suspendedLanes&=~l;var a=31-B(l);t.entangledLanes|=l,t.entanglements[a]=t.entanglements[a]|1073741824|e&4194090}function Mf(t,l){var e=t.entangledLanes|=l;for(t=t.entanglements;e;){var a=31-B(e),u=1<<a;u&l|t[a]&l&&(t[a]|=l),e&=~u}}function In(t){switch(t){case 2:t=1;break;case 8:t=4;break;case 32:t=16;break;case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:case 4194304:case 8388608:case 16777216:case 33554432:t=128;break;case 268435456:t=134217728;break;default:t=0}return t}function Pn(t){return t&=-t,2<t?8<t?(t&134217727)!==0?32:268435456:8:2}function Of(){var t=E.p;return t!==0?t:(t=window.event,t===void 0?32:nd(t.type))}function zd(t,l){var e=E.p;try{return E.p=t,l()}finally{E.p=e}}var Fl=Math.random().toString(36).slice(2),Pt="__reactFiber$"+Fl,nl="__reactProps$"+Fl,Le="__reactContainer$"+Fl,ti="__reactEvents$"+Fl,_d="__reactListeners$"+Fl,Rd="__reactHandles$"+Fl,Df="__reactResources$"+Fl,Ya="__reactMarker$"+Fl;function li(t){delete t[Pt],delete t[nl],delete t[ti],delete t[_d],delete t[Rd]}function Ve(t){var l=t[Pt];if(l)return l;for(var e=t.parentNode;e;){if(l=e[Le]||e[Pt]){if(e=l.alternate,l.child!==null||e!==null&&e.child!==null)for(t=Vr(t);t!==null;){if(e=t[Pt])return e;t=Vr(t)}return l}t=e,e=t.parentNode}return null}function Ke(t){if(t=t[Pt]||t[Le]){var l=t.tag;if(l===5||l===6||l===13||l===26||l===27||l===3)return t}return null}function Ba(t){var l=t.tag;if(l===5||l===26||l===27||l===6)return t.stateNode;throw Error(y(33))}function we(t){var l=t[Df];return l||(l=t[Df]={hoistableStyles:new Map,hoistableScripts:new Map}),l}function Lt(t){t[Ya]=!0}var zf=new Set,_f={};function Me(t,l){Je(t,l),Je(t+"Capture",l)}function Je(t,l){for(_f[t]=l,t=0;t<l.length;t++)zf.add(l[t])}var Ud=RegExp("^[:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD][:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040]*$"),Rf={},Uf={};function Nd(t){return Ua.call(Uf,t)?!0:Ua.call(Rf,t)?!1:Ud.test(t)?Uf[t]=!0:(Rf[t]=!0,!1)}function Cu(t,l,e){if(Nd(l))if(e===null)t.removeAttribute(l);else{switch(typeof e){case"undefined":case"function":case"symbol":t.removeAttribute(l);return;case"boolean":var a=l.toLowerCase().slice(0,5);if(a!=="data-"&&a!=="aria-"){t.removeAttribute(l);return}}t.setAttribute(l,""+e)}}function qu(t,l,e){if(e===null)t.removeAttribute(l);else{switch(typeof e){case"undefined":case"function":case"symbol":case"boolean":t.removeAttribute(l);return}t.setAttribute(l,""+e)}}function Cl(t,l,e,a){if(a===null)t.removeAttribute(e);else{switch(typeof a){case"undefined":case"function":case"symbol":case"boolean":t.removeAttribute(e);return}t.setAttributeNS(l,e,""+a)}}var ei,Nf;function ke(t){if(ei===void 0)try{throw Error()}catch(e){var l=e.stack.trim().match(/\n( *(at )?)/);ei=l&&l[1]||"",Nf=-1<e.stack.indexOf(`
-    at`)?" (<anonymous>)":-1<e.stack.indexOf("@")?"@unknown:0:0":""}return`
-`+ei+t+Nf}var ai=!1;function ui(t,l){if(!t||ai)return"";ai=!0;var e=Error.prepareStackTrace;Error.prepareStackTrace=void 0;try{var a={DetermineComponentFrameRoot:function(){try{if(l){var O=function(){throw Error()};if(Object.defineProperty(O.prototype,"props",{set:function(){throw Error()}}),typeof Reflect=="object"&&Reflect.construct){try{Reflect.construct(O,[])}catch(S){var g=S}Reflect.construct(t,[],O)}else{try{O.call()}catch(S){g=S}t.call(O.prototype)}}else{try{throw Error()}catch(S){g=S}(O=t())&&typeof O.catch=="function"&&O.catch(function(){})}}catch(S){if(S&&g&&typeof S.stack=="string")return[S.stack,g.stack]}return[null,null]}};a.DetermineComponentFrameRoot.displayName="DetermineComponentFrameRoot";var u=Object.getOwnPropertyDescriptor(a.DetermineComponentFrameRoot,"name");u&&u.configurable&&Object.defineProperty(a.DetermineComponentFrameRoot,"name",{value:"DetermineComponentFrameRoot"});var n=a.DetermineComponentFrameRoot(),i=n[0],c=n[1];if(i&&c){var f=i.split(`
-`),v=c.split(`
-`);for(u=a=0;a<f.length&&!f[a].includes("DetermineComponentFrameRoot");)a++;for(;u<v.length&&!v[u].includes("DetermineComponentFrameRoot");)u++;if(a===f.length||u===v.length)for(a=f.length-1,u=v.length-1;1<=a&&0<=u&&f[a]!==v[u];)u--;for(;1<=a&&0<=u;a--,u--)if(f[a]!==v[u]){if(a!==1||u!==1)do if(a--,u--,0>u||f[a]!==v[u]){var T=`
-`+f[a].replace(" at new "," at ");return t.displayName&&T.includes("<anonymous>")&&(T=T.replace("<anonymous>",t.displayName)),T}while(1<=a&&0<=u);break}}}finally{ai=!1,Error.prepareStackTrace=e}return(e=t?t.displayName||t.name:"")?ke(e):""}function xd(t){switch(t.tag){case 26:case 27:case 5:return ke(t.type);case 16:return ke("Lazy");case 13:return ke("Suspense");case 19:return ke("SuspenseList");case 0:case 15:return ui(t.type,!1);case 11:return ui(t.type.render,!1);case 1:return ui(t.type,!0);case 31:return ke("Activity");default:return""}}function xf(t){try{var l="";do l+=xd(t),t=t.return;while(t);return l}catch(e){return`
-Error generating stack: `+e.message+`
-`+e.stack}}function gl(t){switch(typeof t){case"bigint":case"boolean":case"number":case"string":case"undefined":return t;case"object":return t;default:return""}}function Hf(t){var l=t.type;return(t=t.nodeName)&&t.toLowerCase()==="input"&&(l==="checkbox"||l==="radio")}function Hd(t){var l=Hf(t)?"checked":"value",e=Object.getOwnPropertyDescriptor(t.constructor.prototype,l),a=""+t[l];if(!t.hasOwnProperty(l)&&typeof e<"u"&&typeof e.get=="function"&&typeof e.set=="function"){var u=e.get,n=e.set;return Object.defineProperty(t,l,{configurable:!0,get:function(){return u.call(this)},set:function(i){a=""+i,n.call(this,i)}}),Object.defineProperty(t,l,{enumerable:e.enumerable}),{getValue:function(){return a},setValue:function(i){a=""+i},stopTracking:function(){t._valueTracker=null,delete t[l]}}}}function Yu(t){t._valueTracker||(t._valueTracker=Hd(t))}function jf(t){if(!t)return!1;var l=t._valueTracker;if(!l)return!0;var e=l.getValue(),a="";return t&&(a=Hf(t)?t.checked?"true":"false":t.value),t=a,t!==e?(l.setValue(t),!0):!1}function Bu(t){if(t=t||(typeof document<"u"?document:void 0),typeof t>"u")return null;try{return t.activeElement||t.body}catch{return t.body}}var jd=/[\n"\\]/g;function Sl(t){return t.replace(jd,function(l){return"\\"+l.charCodeAt(0).toString(16)+" "})}function ni(t,l,e,a,u,n,i,c){t.name="",i!=null&&typeof i!="function"&&typeof i!="symbol"&&typeof i!="boolean"?t.type=i:t.removeAttribute("type"),l!=null?i==="number"?(l===0&&t.value===""||t.value!=l)&&(t.value=""+gl(l)):t.value!==""+gl(l)&&(t.value=""+gl(l)):i!=="submit"&&i!=="reset"||t.removeAttribute("value"),l!=null?ii(t,i,gl(l)):e!=null?ii(t,i,gl(e)):a!=null&&t.removeAttribute("value"),u==null&&n!=null&&(t.defaultChecked=!!n),u!=null&&(t.checked=u&&typeof u!="function"&&typeof u!="symbol"),c!=null&&typeof c!="function"&&typeof c!="symbol"&&typeof c!="boolean"?t.name=""+gl(c):t.removeAttribute("name")}function Cf(t,l,e,a,u,n,i,c){if(n!=null&&typeof n!="function"&&typeof n!="symbol"&&typeof n!="boolean"&&(t.type=n),l!=null||e!=null){if(!(n!=="submit"&&n!=="reset"||l!=null))return;e=e!=null?""+gl(e):"",l=l!=null?""+gl(l):e,c||l===t.value||(t.value=l),t.defaultValue=l}a=a??u,a=typeof a!="function"&&typeof a!="symbol"&&!!a,t.checked=c?t.checked:!!a,t.defaultChecked=!!a,i!=null&&typeof i!="function"&&typeof i!="symbol"&&typeof i!="boolean"&&(t.name=i)}function ii(t,l,e){l==="number"&&Bu(t.ownerDocument)===t||t.defaultValue===""+e||(t.defaultValue=""+e)}function We(t,l,e,a){if(t=t.options,l){l={};for(var u=0;u<e.length;u++)l["$"+e[u]]=!0;for(e=0;e<t.length;e++)u=l.hasOwnProperty("$"+t[e].value),t[e].selected!==u&&(t[e].selected=u),u&&a&&(t[e].defaultSelected=!0)}else{for(e=""+gl(e),l=null,u=0;u<t.length;u++){if(t[u].value===e){t[u].selected=!0,a&&(t[u].defaultSelected=!0);return}l!==null||t[u].disabled||(l=t[u])}l!==null&&(l.selected=!0)}}function qf(t,l,e){if(l!=null&&(l=""+gl(l),l!==t.value&&(t.value=l),e==null)){t.defaultValue!==l&&(t.defaultValue=l);return}t.defaultValue=e!=null?""+gl(e):""}function Yf(t,l,e,a){if(l==null){if(a!=null){if(e!=null)throw Error(y(92));if(U(a)){if(1<a.length)throw Error(y(93));a=a[0]}e=a}e==null&&(e=""),l=e}e=gl(l),t.defaultValue=e,a=t.textContent,a===e&&a!==""&&a!==null&&(t.value=a)}function $e(t,l){if(l){var e=t.firstChild;if(e&&e===t.lastChild&&e.nodeType===3){e.nodeValue=l;return}}t.textContent=l}var Cd=new Set("animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive flexShrink flexNegative flexOrder gridArea gridRow gridRowEnd gridRowSpan gridRowStart gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight opacity order orphans scale tabSize widows zIndex zoom fillOpacity floodOpacity stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth MozAnimationIterationCount MozBoxFlex MozBoxFlexGroup MozLineClamp msAnimationIterationCount msFlex msZoom msFlexGrow msFlexNegative msFlexOrder msFlexPositive msFlexShrink msGridColumn msGridColumnSpan msGridRow msGridRowSpan WebkitAnimationIterationCount WebkitBoxFlex WebKitBoxFlexGroup WebkitBoxOrdinalGroup WebkitColumnCount WebkitColumns WebkitFlex WebkitFlexGrow WebkitFlexPositive WebkitFlexShrink WebkitLineClamp".split(" "));function Bf(t,l,e){var a=l.indexOf("--")===0;e==null||typeof e=="boolean"||e===""?a?t.setProperty(l,""):l==="float"?t.cssFloat="":t[l]="":a?t.setProperty(l,e):typeof e!="number"||e===0||Cd.has(l)?l==="float"?t.cssFloat=e:t[l]=(""+e).trim():t[l]=e+"px"}function Gf(t,l,e){if(l!=null&&typeof l!="object")throw Error(y(62));if(t=t.style,e!=null){for(var a in e)!e.hasOwnProperty(a)||l!=null&&l.hasOwnProperty(a)||(a.indexOf("--")===0?t.setProperty(a,""):a==="float"?t.cssFloat="":t[a]="");for(var u in l)a=l[u],l.hasOwnProperty(u)&&e[u]!==a&&Bf(t,u,a)}else for(var n in l)l.hasOwnProperty(n)&&Bf(t,n,l[n])}function ci(t){if(t.indexOf("-")===-1)return!1;switch(t){case"annotation-xml":case"color-profile":case"font-face":case"font-face-src":case"font-face-uri":case"font-face-format":case"font-face-name":case"missing-glyph":return!1;default:return!0}}var qd=new Map([["acceptCharset","accept-charset"],["htmlFor","for"],["httpEquiv","http-equiv"],["crossOrigin","crossorigin"],["accentHeight","accent-height"],["alignmentBaseline","alignment-baseline"],["arabicForm","arabic-form"],["baselineShift","baseline-shift"],["capHeight","cap-height"],["clipPath","clip-path"],["clipRule","clip-rule"],["colorInterpolation","color-interpolation"],["colorInterpolationFilters","color-interpolation-filters"],["colorProfile","color-profile"],["colorRendering","color-rendering"],["dominantBaseline","dominant-baseline"],["enableBackground","enable-background"],["fillOpacity","fill-opacity"],["fillRule","fill-rule"],["floodColor","flood-color"],["floodOpacity","flood-opacity"],["fontFamily","font-family"],["fontSize","font-size"],["fontSizeAdjust","font-size-adjust"],["fontStretch","font-stretch"],["fontStyle","font-style"],["fontVariant","font-variant"],["fontWeight","font-weight"],["glyphName","glyph-name"],["glyphOrientationHorizontal","glyph-orientation-horizontal"],["glyphOrientationVertical","glyph-orientation-vertical"],["horizAdvX","horiz-adv-x"],["horizOriginX","horiz-origin-x"],["imageRendering","image-rendering"],["letterSpacing","letter-spacing"],["lightingColor","lighting-color"],["markerEnd","marker-end"],["markerMid","marker-mid"],["markerStart","marker-start"],["overlinePosition","overline-position"],["overlineThickness","overline-thickness"],["paintOrder","paint-order"],["panose-1","panose-1"],["pointerEvents","pointer-events"],["renderingIntent","rendering-intent"],["shapeRendering","shape-rendering"],["stopColor","stop-color"],["stopOpacity","stop-opacity"],["strikethroughPosition","strikethrough-position"],["strikethroughThickness","strikethrough-thickness"],["strokeDasharray","stroke-dasharray"],["strokeDashoffset","stroke-dashoffset"],["strokeLinecap","stroke-linecap"],["strokeLinejoin","stroke-linejoin"],["strokeMiterlimit","stroke-miterlimit"],["strokeOpacity","stroke-opacity"],["strokeWidth","stroke-width"],["textAnchor","text-anchor"],["textDecoration","text-decoration"],["textRendering","text-rendering"],["transformOrigin","transform-origin"],["underlinePosition","underline-position"],["underlineThickness","underline-thickness"],["unicodeBidi","unicode-bidi"],["unicodeRange","unicode-range"],["unitsPerEm","units-per-em"],["vAlphabetic","v-alphabetic"],["vHanging","v-hanging"],["vIdeographic","v-ideographic"],["vMathematical","v-mathematical"],["vectorEffect","vector-effect"],["vertAdvY","vert-adv-y"],["vertOriginX","vert-origin-x"],["vertOriginY","vert-origin-y"],["wordSpacing","word-spacing"],["writingMode","writing-mode"],["xmlnsXlink","xmlns:xlink"],["xHeight","x-height"]]),Yd=/^[\u0000-\u001F ]*j[\r\n\t]*a[\r\n\t]*v[\r\n\t]*a[\r\n\t]*s[\r\n\t]*c[\r\n\t]*r[\r\n\t]*i[\r\n\t]*p[\r\n\t]*t[\r\n\t]*:/i;function Gu(t){return Yd.test(""+t)?"javascript:throw new Error('React has blocked a javascript: URL as a security precaution.')":t}var fi=null;function si(t){return t=t.target||t.srcElement||window,t.correspondingUseElement&&(t=t.correspondingUseElement),t.nodeType===3?t.parentNode:t}var Fe=null,Ie=null;function Xf(t){var l=Ke(t);if(l&&(t=l.stateNode)){var e=t[nl]||null;t:switch(t=l.stateNode,l.type){case"input":if(ni(t,e.value,e.defaultValue,e.defaultValue,e.checked,e.defaultChecked,e.type,e.name),l=e.name,e.type==="radio"&&l!=null){for(e=t;e.parentNode;)e=e.parentNode;for(e=e.querySelectorAll('input[name="'+Sl(""+l)+'"][type="radio"]'),l=0;l<e.length;l++){var a=e[l];if(a!==t&&a.form===t.form){var u=a[nl]||null;if(!u)throw Error(y(90));ni(a,u.value,u.defaultValue,u.defaultValue,u.checked,u.defaultChecked,u.type,u.name)}}for(l=0;l<e.length;l++)a=e[l],a.form===t.form&&jf(a)}break t;case"textarea":qf(t,e.value,e.defaultValue);break t;case"select":l=e.value,l!=null&&We(t,!!e.multiple,l,!1)}}}var oi=!1;function Qf(t,l,e){if(oi)return t(l,e);oi=!0;try{var a=t(l);return a}finally{if(oi=!1,(Fe!==null||Ie!==null)&&(On(),Fe&&(l=Fe,t=Ie,Ie=Fe=null,Xf(l),t)))for(l=0;l<t.length;l++)Xf(t[l])}}function Ga(t,l){var e=t.stateNode;if(e===null)return null;var a=e[nl]||null;if(a===null)return null;e=a[l];t:switch(l){case"onClick":case"onClickCapture":case"onDoubleClick":case"onDoubleClickCapture":case"onMouseDown":case"onMouseDownCapture":case"onMouseMove":case"onMouseMoveCapture":case"onMouseUp":case"onMouseUpCapture":case"onMouseEnter":(a=!a.disabled)||(t=t.type,a=!(t==="button"||t==="input"||t==="select"||t==="textarea")),t=!a;break t;default:t=!1}if(t)return null;if(e&&typeof e!="function")throw Error(y(231,l,typeof e));return e}var ql=!(typeof window>"u"||typeof window.document>"u"||typeof window.document.createElement>"u"),ri=!1;if(ql)try{var Xa={};Object.defineProperty(Xa,"passive",{get:function(){ri=!0}}),window.addEventListener("test",Xa,Xa),window.removeEventListener("test",Xa,Xa)}catch{ri=!1}var Il=null,di=null,Xu=null;function Zf(){if(Xu)return Xu;var t,l=di,e=l.length,a,u="value"in Il?Il.value:Il.textContent,n=u.length;for(t=0;t<e&&l[t]===u[t];t++);var i=e-t;for(a=1;a<=i&&l[e-a]===u[n-a];a++);return Xu=u.slice(t,1<a?1-a:void 0)}function Qu(t){var l=t.keyCode;return"charCode"in t?(t=t.charCode,t===0&&l===13&&(t=13)):t=l,t===10&&(t=13),32<=t||t===13?t:0}function Zu(){return!0}function Lf(){return!1}function il(t){function l(e,a,u,n,i){this._reactName=e,this._targetInst=u,this.type=a,this.nativeEvent=n,this.target=i,this.currentTarget=null;for(var c in t)t.hasOwnProperty(c)&&(e=t[c],this[c]=e?e(n):n[c]);return this.isDefaultPrevented=(n.defaultPrevented!=null?n.defaultPrevented:n.returnValue===!1)?Zu:Lf,this.isPropagationStopped=Lf,this}return X(l.prototype,{preventDefault:function(){this.defaultPrevented=!0;var e=this.nativeEvent;e&&(e.preventDefault?e.preventDefault():typeof e.returnValue!="unknown"&&(e.returnValue=!1),this.isDefaultPrevented=Zu)},stopPropagation:function(){var e=this.nativeEvent;e&&(e.stopPropagation?e.stopPropagation():typeof e.cancelBubble!="unknown"&&(e.cancelBubble=!0),this.isPropagationStopped=Zu)},persist:function(){},isPersistent:Zu}),l}var Oe={eventPhase:0,bubbles:0,cancelable:0,timeStamp:function(t){return t.timeStamp||Date.now()},defaultPrevented:0,isTrusted:0},Lu=il(Oe),Qa=X({},Oe,{view:0,detail:0}),Bd=il(Qa),hi,mi,Za,Vu=X({},Qa,{screenX:0,screenY:0,clientX:0,clientY:0,pageX:0,pageY:0,ctrlKey:0,shiftKey:0,altKey:0,metaKey:0,getModifierState:yi,button:0,buttons:0,relatedTarget:function(t){return t.relatedTarget===void 0?t.fromElement===t.srcElement?t.toElement:t.fromElement:t.relatedTarget},movementX:function(t){return"movementX"in t?t.movementX:(t!==Za&&(Za&&t.type==="mousemove"?(hi=t.screenX-Za.screenX,mi=t.screenY-Za.screenY):mi=hi=0,Za=t),hi)},movementY:function(t){return"movementY"in t?t.movementY:mi}}),Vf=il(Vu),Gd=X({},Vu,{dataTransfer:0}),Xd=il(Gd),Qd=X({},Qa,{relatedTarget:0}),vi=il(Qd),Zd=X({},Oe,{animationName:0,elapsedTime:0,pseudoElement:0}),Ld=il(Zd),Vd=X({},Oe,{clipboardData:function(t){return"clipboardData"in t?t.clipboardData:window.clipboardData}}),Kd=il(Vd),wd=X({},Oe,{data:0}),Kf=il(wd),Jd={Esc:"Escape",Spacebar:" ",Left:"ArrowLeft",Up:"ArrowUp",Right:"ArrowRight",Down:"ArrowDown",Del:"Delete",Win:"OS",Menu:"ContextMenu",Apps:"ContextMenu",Scroll:"ScrollLock",MozPrintableKey:"Unidentified"},kd={8:"Backspace",9:"Tab",12:"Clear",13:"Enter",16:"Shift",17:"Control",18:"Alt",19:"Pause",20:"CapsLock",27:"Escape",32:" ",33:"PageUp",34:"PageDown",35:"End",36:"Home",37:"ArrowLeft",38:"ArrowUp",39:"ArrowRight",40:"ArrowDown",45:"Insert",46:"Delete",112:"F1",113:"F2",114:"F3",115:"F4",116:"F5",117:"F6",118:"F7",119:"F8",120:"F9",121:"F10",122:"F11",123:"F12",144:"NumLock",145:"ScrollLock",224:"Meta"},Wd={Alt:"altKey",Control:"ctrlKey",Meta:"metaKey",Shift:"shiftKey"};function $d(t){var l=this.nativeEvent;return l.getModifierState?l.getModifierState(t):(t=Wd[t])?!!l[t]:!1}function yi(){return $d}var Fd=X({},Qa,{key:function(t){if(t.key){var l=Jd[t.key]||t.key;if(l!=="Unidentified")return l}return t.type==="keypress"?(t=Qu(t),t===13?"Enter":String.fromCharCode(t)):t.type==="keydown"||t.type==="keyup"?kd[t.keyCode]||"Unidentified":""},code:0,location:0,ctrlKey:0,shiftKey:0,altKey:0,metaKey:0,repeat:0,locale:0,getModifierState:yi,charCode:function(t){return t.type==="keypress"?Qu(t):0},keyCode:function(t){return t.type==="keydown"||t.type==="keyup"?t.keyCode:0},which:function(t){return t.type==="keypress"?Qu(t):t.type==="keydown"||t.type==="keyup"?t.keyCode:0}}),Id=il(Fd),Pd=X({},Vu,{pointerId:0,width:0,height:0,pressure:0,tangentialPressure:0,tiltX:0,tiltY:0,twist:0,pointerType:0,isPrimary:0}),wf=il(Pd),th=X({},Qa,{touches:0,targetTouches:0,changedTouches:0,altKey:0,metaKey:0,ctrlKey:0,shiftKey:0,getModifierState:yi}),lh=il(th),eh=X({},Oe,{propertyName:0,elapsedTime:0,pseudoElement:0}),ah=il(eh),uh=X({},Vu,{deltaX:function(t){return"deltaX"in t?t.deltaX:"wheelDeltaX"in t?-t.wheelDeltaX:0},deltaY:function(t){return"deltaY"in t?t.deltaY:"wheelDeltaY"in t?-t.wheelDeltaY:"wheelDelta"in t?-t.wheelDelta:0},deltaZ:0,deltaMode:0}),nh=il(uh),ih=X({},Oe,{newState:0,oldState:0}),ch=il(ih),fh=[9,13,27,32],gi=ql&&"CompositionEvent"in window,La=null;ql&&"documentMode"in document&&(La=document.documentMode);var sh=ql&&"TextEvent"in window&&!La,Jf=ql&&(!gi||La&&8<La&&11>=La),kf=" ",Wf=!1;function $f(t,l){switch(t){case"keyup":return fh.indexOf(l.keyCode)!==-1;case"keydown":return l.keyCode!==229;case"keypress":case"mousedown":case"focusout":return!0;default:return!1}}function Ff(t){return t=t.detail,typeof t=="object"&&"data"in t?t.data:null}var Pe=!1;function oh(t,l){switch(t){case"compositionend":return Ff(l);case"keypress":return l.which!==32?null:(Wf=!0,kf);case"textInput":return t=l.data,t===kf&&Wf?null:t;default:return null}}function rh(t,l){if(Pe)return t==="compositionend"||!gi&&$f(t,l)?(t=Zf(),Xu=di=Il=null,Pe=!1,t):null;switch(t){case"paste":return null;case"keypress":if(!(l.ctrlKey||l.altKey||l.metaKey)||l.ctrlKey&&l.altKey){if(l.char&&1<l.char.length)return l.char;if(l.which)return String.fromCharCode(l.which)}return null;case"compositionend":return Jf&&l.locale!=="ko"?null:l.data;default:return null}}var dh={color:!0,date:!0,datetime:!0,"datetime-local":!0,email:!0,month:!0,number:!0,password:!0,range:!0,search:!0,tel:!0,text:!0,time:!0,url:!0,week:!0};function If(t){var l=t&&t.nodeName&&t.nodeName.toLowerCase();return l==="input"?!!dh[t.type]:l==="textarea"}function Pf(t,l,e,a){Fe?Ie?Ie.push(a):Ie=[a]:Fe=a,l=Nn(l,"onChange"),0<l.length&&(e=new Lu("onChange","change",null,e,a),t.push({event:e,listeners:l}))}var Va=null,Ka=null;function hh(t){jr(t,0)}function Ku(t){var l=Ba(t);if(jf(l))return t}function ts(t,l){if(t==="change")return l}var ls=!1;if(ql){var Si;if(ql){var bi="oninput"in document;if(!bi){var es=document.createElement("div");es.setAttribute("oninput","return;"),bi=typeof es.oninput=="function"}Si=bi}else Si=!1;ls=Si&&(!document.documentMode||9<document.documentMode)}function as(){Va&&(Va.detachEvent("onpropertychange",us),Ka=Va=null)}function us(t){if(t.propertyName==="value"&&Ku(Ka)){var l=[];Pf(l,Ka,t,si(t)),Qf(hh,l)}}function mh(t,l,e){t==="focusin"?(as(),Va=l,Ka=e,Va.attachEvent("onpropertychange",us)):t==="focusout"&&as()}function vh(t){if(t==="selectionchange"||t==="keyup"||t==="keydown")return Ku(Ka)}function yh(t,l){if(t==="click")return Ku(l)}function gh(t,l){if(t==="input"||t==="change")return Ku(l)}function Sh(t,l){return t===l&&(t!==0||1/t===1/l)||t!==t&&l!==l}var ol=typeof Object.is=="function"?Object.is:Sh;function wa(t,l){if(ol(t,l))return!0;if(typeof t!="object"||t===null||typeof l!="object"||l===null)return!1;var e=Object.keys(t),a=Object.keys(l);if(e.length!==a.length)return!1;for(a=0;a<e.length;a++){var u=e[a];if(!Ua.call(l,u)||!ol(t[u],l[u]))return!1}return!0}function ns(t){for(;t&&t.firstChild;)t=t.firstChild;return t}function is(t,l){var e=ns(t);t=0;for(var a;e;){if(e.nodeType===3){if(a=t+e.textContent.length,t<=l&&a>=l)return{node:e,offset:l-t};t=a}t:{for(;e;){if(e.nextSibling){e=e.nextSibling;break t}e=e.parentNode}e=void 0}e=ns(e)}}function cs(t,l){return t&&l?t===l?!0:t&&t.nodeType===3?!1:l&&l.nodeType===3?cs(t,l.parentNode):"contains"in t?t.contains(l):t.compareDocumentPosition?!!(t.compareDocumentPosition(l)&16):!1:!1}function fs(t){t=t!=null&&t.ownerDocument!=null&&t.ownerDocument.defaultView!=null?t.ownerDocument.defaultView:window;for(var l=Bu(t.document);l instanceof t.HTMLIFrameElement;){try{var e=typeof l.contentWindow.location.href=="string"}catch{e=!1}if(e)t=l.contentWindow;else break;l=Bu(t.document)}return l}function pi(t){var l=t&&t.nodeName&&t.nodeName.toLowerCase();return l&&(l==="input"&&(t.type==="text"||t.type==="search"||t.type==="tel"||t.type==="url"||t.type==="password")||l==="textarea"||t.contentEditable==="true")}var bh=ql&&"documentMode"in document&&11>=document.documentMode,ta=null,Ti=null,Ja=null,Ei=!1;function ss(t,l,e){var a=e.window===e?e.document:e.nodeType===9?e:e.ownerDocument;Ei||ta==null||ta!==Bu(a)||(a=ta,"selectionStart"in a&&pi(a)?a={start:a.selectionStart,end:a.selectionEnd}:(a=(a.ownerDocument&&a.ownerDocument.defaultView||window).getSelection(),a={anchorNode:a.anchorNode,anchorOffset:a.anchorOffset,focusNode:a.focusNode,focusOffset:a.focusOffset}),Ja&&wa(Ja,a)||(Ja=a,a=Nn(Ti,"onSelect"),0<a.length&&(l=new Lu("onSelect","select",null,l,e),t.push({event:l,listeners:a}),l.target=ta)))}function De(t,l){var e={};return e[t.toLowerCase()]=l.toLowerCase(),e["Webkit"+t]="webkit"+l,e["Moz"+t]="moz"+l,e}var la={animationend:De("Animation","AnimationEnd"),animationiteration:De("Animation","AnimationIteration"),animationstart:De("Animation","AnimationStart"),transitionrun:De("Transition","TransitionRun"),transitionstart:De("Transition","TransitionStart"),transitioncancel:De("Transition","TransitionCancel"),transitionend:De("Transition","TransitionEnd")},Ai={},os={};ql&&(os=document.createElement("div").style,"AnimationEvent"in window||(delete la.animationend.animation,delete la.animationiteration.animation,delete la.animationstart.animation),"TransitionEvent"in window||delete la.transitionend.transition);function ze(t){if(Ai[t])return Ai[t];if(!la[t])return t;var l=la[t],e;for(e in l)if(l.hasOwnProperty(e)&&e in os)return Ai[t]=l[e];return t}var rs=ze("animationend"),ds=ze("animationiteration"),hs=ze("animationstart"),ph=ze("transitionrun"),Th=ze("transitionstart"),Eh=ze("transitioncancel"),ms=ze("transitionend"),vs=new Map,Mi="abort auxClick beforeToggle cancel canPlay canPlayThrough click close contextMenu copy cut drag dragEnd dragEnter dragExit dragLeave dragOver dragStart drop durationChange emptied encrypted ended error gotPointerCapture input invalid keyDown keyPress keyUp load loadedData loadedMetadata loadStart lostPointerCapture mouseDown mouseMove mouseOut mouseOver mouseUp paste pause play playing pointerCancel pointerDown pointerMove pointerOut pointerOver pointerUp progress rateChange reset resize seeked seeking stalled submit suspend timeUpdate touchCancel touchEnd touchStart volumeChange scroll toggle touchMove waiting wheel".split(" ");Mi.push("scrollEnd");function Dl(t,l){vs.set(t,l),Me(l,[t])}var ys=new WeakMap;function bl(t,l){if(typeof t=="object"&&t!==null){var e=ys.get(t);return e!==void 0?e:(l={value:t,source:l,stack:xf(l)},ys.set(t,l),l)}return{value:t,source:l,stack:xf(l)}}var pl=[],ea=0,Oi=0;function wu(){for(var t=ea,l=Oi=ea=0;l<t;){var e=pl[l];pl[l++]=null;var a=pl[l];pl[l++]=null;var u=pl[l];pl[l++]=null;var n=pl[l];if(pl[l++]=null,a!==null&&u!==null){var i=a.pending;i===null?u.next=u:(u.next=i.next,i.next=u),a.pending=u}n!==0&&gs(e,u,n)}}function Ju(t,l,e,a){pl[ea++]=t,pl[ea++]=l,pl[ea++]=e,pl[ea++]=a,Oi|=a,t.lanes|=a,t=t.alternate,t!==null&&(t.lanes|=a)}function Di(t,l,e,a){return Ju(t,l,e,a),ku(t)}function aa(t,l){return Ju(t,null,null,l),ku(t)}function gs(t,l,e){t.lanes|=e;var a=t.alternate;a!==null&&(a.lanes|=e);for(var u=!1,n=t.return;n!==null;)n.childLanes|=e,a=n.alternate,a!==null&&(a.childLanes|=e),n.tag===22&&(t=n.stateNode,t===null||t._visibility&1||(u=!0)),t=n,n=n.return;return t.tag===3?(n=t.stateNode,u&&l!==null&&(u=31-B(e),t=n.hiddenUpdates,a=t[u],a===null?t[u]=[l]:a.push(l),l.lane=e|536870912),n):null}function ku(t){if(50<Su)throw Su=0,xc=null,Error(y(185));for(var l=t.return;l!==null;)t=l,l=t.return;return t.tag===3?t.stateNode:null}var ua={};function Ah(t,l,e,a){this.tag=t,this.key=e,this.sibling=this.child=this.return=this.stateNode=this.type=this.elementType=null,this.index=0,this.refCleanup=this.ref=null,this.pendingProps=l,this.dependencies=this.memoizedState=this.updateQueue=this.memoizedProps=null,this.mode=a,this.subtreeFlags=this.flags=0,this.deletions=null,this.childLanes=this.lanes=0,this.alternate=null}function rl(t,l,e,a){return new Ah(t,l,e,a)}function zi(t){return t=t.prototype,!(!t||!t.isReactComponent)}function Yl(t,l){var e=t.alternate;return e===null?(e=rl(t.tag,l,t.key,t.mode),e.elementType=t.elementType,e.type=t.type,e.stateNode=t.stateNode,e.alternate=t,t.alternate=e):(e.pendingProps=l,e.type=t.type,e.flags=0,e.subtreeFlags=0,e.deletions=null),e.flags=t.flags&65011712,e.childLanes=t.childLanes,e.lanes=t.lanes,e.child=t.child,e.memoizedProps=t.memoizedProps,e.memoizedState=t.memoizedState,e.updateQueue=t.updateQueue,l=t.dependencies,e.dependencies=l===null?null:{lanes:l.lanes,firstContext:l.firstContext},e.sibling=t.sibling,e.index=t.index,e.ref=t.ref,e.refCleanup=t.refCleanup,e}function Ss(t,l){t.flags&=65011714;var e=t.alternate;return e===null?(t.childLanes=0,t.lanes=l,t.child=null,t.subtreeFlags=0,t.memoizedProps=null,t.memoizedState=null,t.updateQueue=null,t.dependencies=null,t.stateNode=null):(t.childLanes=e.childLanes,t.lanes=e.lanes,t.child=e.child,t.subtreeFlags=0,t.deletions=null,t.memoizedProps=e.memoizedProps,t.memoizedState=e.memoizedState,t.updateQueue=e.updateQueue,t.type=e.type,l=e.dependencies,t.dependencies=l===null?null:{lanes:l.lanes,firstContext:l.firstContext}),t}function Wu(t,l,e,a,u,n){var i=0;if(a=t,typeof t=="function")zi(t)&&(i=1);else if(typeof t=="string")i=Om(t,e,L.current)?26:t==="html"||t==="head"||t==="body"?27:5;else t:switch(t){case Ft:return t=rl(31,e,l,u),t.elementType=Ft,t.lanes=n,t;case At:return _e(e.children,u,n,l);case Qt:i=8,u|=24;break;case zt:return t=rl(12,e,l,u|2),t.elementType=zt,t.lanes=n,t;case tt:return t=rl(13,e,l,u),t.elementType=tt,t.lanes=n,t;case _t:return t=rl(19,e,l,u),t.elementType=_t,t.lanes=n,t;default:if(typeof t=="object"&&t!==null)switch(t.$$typeof){case Jt:case F:i=10;break t;case Mt:i=9;break t;case Zt:i=11;break t;case Et:i=14;break t;case Nt:i=16,a=null;break t}i=29,e=Error(y(130,t===null?"null":typeof t,"")),a=null}return l=rl(i,e,l,u),l.elementType=t,l.type=a,l.lanes=n,l}function _e(t,l,e,a){return t=rl(7,t,a,l),t.lanes=e,t}function _i(t,l,e){return t=rl(6,t,null,l),t.lanes=e,t}function Ri(t,l,e){return l=rl(4,t.children!==null?t.children:[],t.key,l),l.lanes=e,l.stateNode={containerInfo:t.containerInfo,pendingChildren:null,implementation:t.implementation},l}var na=[],ia=0,$u=null,Fu=0,Tl=[],El=0,Re=null,Bl=1,Gl="";function Ue(t,l){na[ia++]=Fu,na[ia++]=$u,$u=t,Fu=l}function bs(t,l,e){Tl[El++]=Bl,Tl[El++]=Gl,Tl[El++]=Re,Re=t;var a=Bl;t=Gl;var u=32-B(a)-1;a&=~(1<<u),e+=1;var n=32-B(l)+u;if(30<n){var i=u-u%5;n=(a&(1<<i)-1).toString(32),a>>=i,u-=i,Bl=1<<32-B(l)+u|e<<u|a,Gl=n+t}else Bl=1<<n|e<<u|a,Gl=t}function Ui(t){t.return!==null&&(Ue(t,1),bs(t,1,0))}function Ni(t){for(;t===$u;)$u=na[--ia],na[ia]=null,Fu=na[--ia],na[ia]=null;for(;t===Re;)Re=Tl[--El],Tl[El]=null,Gl=Tl[--El],Tl[El]=null,Bl=Tl[--El],Tl[El]=null}var al=null,Rt=null,rt=!1,Ne=null,Ul=!1,xi=Error(y(519));function xe(t){var l=Error(y(418,""));throw $a(bl(l,t)),xi}function ps(t){var l=t.stateNode,e=t.type,a=t.memoizedProps;switch(l[Pt]=t,l[nl]=a,e){case"dialog":nt("cancel",l),nt("close",l);break;case"iframe":case"object":case"embed":nt("load",l);break;case"video":case"audio":for(e=0;e<pu.length;e++)nt(pu[e],l);break;case"source":nt("error",l);break;case"img":case"image":case"link":nt("error",l),nt("load",l);break;case"details":nt("toggle",l);break;case"input":nt("invalid",l),Cf(l,a.value,a.defaultValue,a.checked,a.defaultChecked,a.type,a.name,!0),Yu(l);break;case"select":nt("invalid",l);break;case"textarea":nt("invalid",l),Yf(l,a.value,a.defaultValue,a.children),Yu(l)}e=a.children,typeof e!="string"&&typeof e!="number"&&typeof e!="bigint"||l.textContent===""+e||a.suppressHydrationWarning===!0||Br(l.textContent,e)?(a.popover!=null&&(nt("beforetoggle",l),nt("toggle",l)),a.onScroll!=null&&nt("scroll",l),a.onScrollEnd!=null&&nt("scrollend",l),a.onClick!=null&&(l.onclick=xn),l=!0):l=!1,l||xe(t)}function Ts(t){for(al=t.return;al;)switch(al.tag){case 5:case 13:Ul=!1;return;case 27:case 3:Ul=!0;return;default:al=al.return}}function ka(t){if(t!==al)return!1;if(!rt)return Ts(t),rt=!0,!1;var l=t.tag,e;if((e=l!==3&&l!==27)&&((e=l===5)&&(e=t.type,e=!(e!=="form"&&e!=="button")||kc(t.type,t.memoizedProps)),e=!e),e&&Rt&&xe(t),Ts(t),l===13){if(t=t.memoizedState,t=t!==null?t.dehydrated:null,!t)throw Error(y(317));t:{for(t=t.nextSibling,l=0;t;){if(t.nodeType===8)if(e=t.data,e==="/$"){if(l===0){Rt=_l(t.nextSibling);break t}l--}else e!=="$"&&e!=="$!"&&e!=="$?"||l++;t=t.nextSibling}Rt=null}}else l===27?(l=Rt,me(t.type)?(t=Ic,Ic=null,Rt=t):Rt=l):Rt=al?_l(t.stateNode.nextSibling):null;return!0}function Wa(){Rt=al=null,rt=!1}function Es(){var t=Ne;return t!==null&&(sl===null?sl=t:sl.push.apply(sl,t),Ne=null),t}function $a(t){Ne===null?Ne=[t]:Ne.push(t)}var Hi=z(null),He=null,Xl=null;function Pl(t,l,e){j(Hi,l._currentValue),l._currentValue=e}function Ql(t){t._currentValue=Hi.current,Y(Hi)}function ji(t,l,e){for(;t!==null;){var a=t.alternate;if((t.childLanes&l)!==l?(t.childLanes|=l,a!==null&&(a.childLanes|=l)):a!==null&&(a.childLanes&l)!==l&&(a.childLanes|=l),t===e)break;t=t.return}}function Ci(t,l,e,a){var u=t.child;for(u!==null&&(u.return=t);u!==null;){var n=u.dependencies;if(n!==null){var i=u.child;n=n.firstContext;t:for(;n!==null;){var c=n;n=u;for(var f=0;f<l.length;f++)if(c.context===l[f]){n.lanes|=e,c=n.alternate,c!==null&&(c.lanes|=e),ji(n.return,e,t),a||(i=null);break t}n=c.next}}else if(u.tag===18){if(i=u.return,i===null)throw Error(y(341));i.lanes|=e,n=i.alternate,n!==null&&(n.lanes|=e),ji(i,e,t),i=null}else i=u.child;if(i!==null)i.return=u;else for(i=u;i!==null;){if(i===t){i=null;break}if(u=i.sibling,u!==null){u.return=i.return,i=u;break}i=i.return}u=i}}function Fa(t,l,e,a){t=null;for(var u=l,n=!1;u!==null;){if(!n){if((u.flags&524288)!==0)n=!0;else if((u.flags&262144)!==0)break}if(u.tag===10){var i=u.alternate;if(i===null)throw Error(y(387));if(i=i.memoizedProps,i!==null){var c=u.type;ol(u.pendingProps.value,i.value)||(t!==null?t.push(c):t=[c])}}else if(u===It.current){if(i=u.alternate,i===null)throw Error(y(387));i.memoizedState.memoizedState!==u.memoizedState.memoizedState&&(t!==null?t.push(Du):t=[Du])}u=u.return}t!==null&&Ci(l,t,e,a),l.flags|=262144}function Iu(t){for(t=t.firstContext;t!==null;){if(!ol(t.context._currentValue,t.memoizedValue))return!0;t=t.next}return!1}function je(t){He=t,Xl=null,t=t.dependencies,t!==null&&(t.firstContext=null)}function tl(t){return As(He,t)}function Pu(t,l){return He===null&&je(t),As(t,l)}function As(t,l){var e=l._currentValue;if(l={context:l,memoizedValue:e,next:null},Xl===null){if(t===null)throw Error(y(308));Xl=l,t.dependencies={lanes:0,firstContext:l},t.flags|=524288}else Xl=Xl.next=l;return e}var Mh=typeof AbortController<"u"?AbortController:function(){var t=[],l=this.signal={aborted:!1,addEventListener:function(e,a){t.push(a)}};this.abort=function(){l.aborted=!0,t.forEach(function(e){return e()})}},Oh=M.unstable_scheduleCallback,Dh=M.unstable_NormalPriority,Gt={$$typeof:F,Consumer:null,Provider:null,_currentValue:null,_currentValue2:null,_threadCount:0};function qi(){return{controller:new Mh,data:new Map,refCount:0}}function Ia(t){t.refCount--,t.refCount===0&&Oh(Dh,function(){t.controller.abort()})}var Pa=null,Yi=0,ca=0,fa=null;function zh(t,l){if(Pa===null){var e=Pa=[];Yi=0,ca=Gc(),fa={status:"pending",value:void 0,then:function(a){e.push(a)}}}return Yi++,l.then(Ms,Ms),l}function Ms(){if(--Yi===0&&Pa!==null){fa!==null&&(fa.status="fulfilled");var t=Pa;Pa=null,ca=0,fa=null;for(var l=0;l<t.length;l++)(0,t[l])()}}function _h(t,l){var e=[],a={status:"pending",value:null,reason:null,then:function(u){e.push(u)}};return t.then(function(){a.status="fulfilled",a.value=l;for(var u=0;u<e.length;u++)(0,e[u])(l)},function(u){for(a.status="rejected",a.reason=u,u=0;u<e.length;u++)(0,e[u])(void 0)}),a}var Os=o.S;o.S=function(t,l){typeof l=="object"&&l!==null&&typeof l.then=="function"&&zh(t,l),Os!==null&&Os(t,l)};var Ce=z(null);function Bi(){var t=Ce.current;return t!==null?t:Tt.pooledCache}function tn(t,l){l===null?j(Ce,Ce.current):j(Ce,l.pool)}function Ds(){var t=Bi();return t===null?null:{parent:Gt._currentValue,pool:t}}var tu=Error(y(460)),zs=Error(y(474)),ln=Error(y(542)),Gi={then:function(){}};function _s(t){return t=t.status,t==="fulfilled"||t==="rejected"}function en(){}function Rs(t,l,e){switch(e=t[e],e===void 0?t.push(l):e!==l&&(l.then(en,en),l=e),l.status){case"fulfilled":return l.value;case"rejected":throw t=l.reason,Ns(t),t;default:if(typeof l.status=="string")l.then(en,en);else{if(t=Tt,t!==null&&100<t.shellSuspendCounter)throw Error(y(482));t=l,t.status="pending",t.then(function(a){if(l.status==="pending"){var u=l;u.status="fulfilled",u.value=a}},function(a){if(l.status==="pending"){var u=l;u.status="rejected",u.reason=a}})}switch(l.status){case"fulfilled":return l.value;case"rejected":throw t=l.reason,Ns(t),t}throw lu=l,tu}}var lu=null;function Us(){if(lu===null)throw Error(y(459));var t=lu;return lu=null,t}function Ns(t){if(t===tu||t===ln)throw Error(y(483))}var te=!1;function Xi(t){t.updateQueue={baseState:t.memoizedState,firstBaseUpdate:null,lastBaseUpdate:null,shared:{pending:null,lanes:0,hiddenCallbacks:null},callbacks:null}}function Qi(t,l){t=t.updateQueue,l.updateQueue===t&&(l.updateQueue={baseState:t.baseState,firstBaseUpdate:t.firstBaseUpdate,lastBaseUpdate:t.lastBaseUpdate,shared:t.shared,callbacks:null})}function le(t){return{lane:t,tag:0,payload:null,callback:null,next:null}}function ee(t,l,e){var a=t.updateQueue;if(a===null)return null;if(a=a.shared,(ht&2)!==0){var u=a.pending;return u===null?l.next=l:(l.next=u.next,u.next=l),a.pending=l,l=ku(t),gs(t,null,e),l}return Ju(t,a,l,e),ku(t)}function eu(t,l,e){if(l=l.updateQueue,l!==null&&(l=l.shared,(e&4194048)!==0)){var a=l.lanes;a&=t.pendingLanes,e|=a,l.lanes=e,Mf(t,e)}}function Zi(t,l){var e=t.updateQueue,a=t.alternate;if(a!==null&&(a=a.updateQueue,e===a)){var u=null,n=null;if(e=e.firstBaseUpdate,e!==null){do{var i={lane:e.lane,tag:e.tag,payload:e.payload,callback:null,next:null};n===null?u=n=i:n=n.next=i,e=e.next}while(e!==null);n===null?u=n=l:n=n.next=l}else u=n=l;e={baseState:a.baseState,firstBaseUpdate:u,lastBaseUpdate:n,shared:a.shared,callbacks:a.callbacks},t.updateQueue=e;return}t=e.lastBaseUpdate,t===null?e.firstBaseUpdate=l:t.next=l,e.lastBaseUpdate=l}var Li=!1;function au(){if(Li){var t=fa;if(t!==null)throw t}}function uu(t,l,e,a){Li=!1;var u=t.updateQueue;te=!1;var n=u.firstBaseUpdate,i=u.lastBaseUpdate,c=u.shared.pending;if(c!==null){u.shared.pending=null;var f=c,v=f.next;f.next=null,i===null?n=v:i.next=v,i=f;var T=t.alternate;T!==null&&(T=T.updateQueue,c=T.lastBaseUpdate,c!==i&&(c===null?T.firstBaseUpdate=v:c.next=v,T.lastBaseUpdate=f))}if(n!==null){var O=u.baseState;i=0,T=v=f=null,c=n;do{var g=c.lane&-536870913,S=g!==c.lane;if(S?(ct&g)===g:(a&g)===g){g!==0&&g===ca&&(Li=!0),T!==null&&(T=T.next={lane:0,tag:c.tag,payload:c.payload,callback:null,next:null});t:{var k=t,K=c;g=l;var St=e;switch(K.tag){case 1:if(k=K.payload,typeof k=="function"){O=k.call(St,O,g);break t}O=k;break t;case 3:k.flags=k.flags&-65537|128;case 0:if(k=K.payload,g=typeof k=="function"?k.call(St,O,g):k,g==null)break t;O=X({},O,g);break t;case 2:te=!0}}g=c.callback,g!==null&&(t.flags|=64,S&&(t.flags|=8192),S=u.callbacks,S===null?u.callbacks=[g]:S.push(g))}else S={lane:g,tag:c.tag,payload:c.payload,callback:c.callback,next:null},T===null?(v=T=S,f=O):T=T.next=S,i|=g;if(c=c.next,c===null){if(c=u.shared.pending,c===null)break;S=c,c=S.next,S.next=null,u.lastBaseUpdate=S,u.shared.pending=null}}while(!0);T===null&&(f=O),u.baseState=f,u.firstBaseUpdate=v,u.lastBaseUpdate=T,n===null&&(u.shared.lanes=0),oe|=i,t.lanes=i,t.memoizedState=O}}function xs(t,l){if(typeof t!="function")throw Error(y(191,t));t.call(l)}function Hs(t,l){var e=t.callbacks;if(e!==null)for(t.callbacks=null,t=0;t<e.length;t++)xs(e[t],l)}var sa=z(null),an=z(0);function js(t,l){t=kl,j(an,t),j(sa,l),kl=t|l.baseLanes}function Vi(){j(an,kl),j(sa,sa.current)}function Ki(){kl=an.current,Y(sa),Y(an)}var ae=0,lt=null,yt=null,Yt=null,un=!1,oa=!1,qe=!1,nn=0,nu=0,ra=null,Rh=0;function jt(){throw Error(y(321))}function wi(t,l){if(l===null)return!1;for(var e=0;e<l.length&&e<t.length;e++)if(!ol(t[e],l[e]))return!1;return!0}function Ji(t,l,e,a,u,n){return ae=n,lt=l,l.memoizedState=null,l.updateQueue=null,l.lanes=0,o.H=t===null||t.memoizedState===null?So:bo,qe=!1,n=e(a,u),qe=!1,oa&&(n=qs(l,e,a,u)),Cs(t),n}function Cs(t){o.H=dn;var l=yt!==null&&yt.next!==null;if(ae=0,Yt=yt=lt=null,un=!1,nu=0,ra=null,l)throw Error(y(300));t===null||Vt||(t=t.dependencies,t!==null&&Iu(t)&&(Vt=!0))}function qs(t,l,e,a){lt=t;var u=0;do{if(oa&&(ra=null),nu=0,oa=!1,25<=u)throw Error(y(301));if(u+=1,Yt=yt=null,t.updateQueue!=null){var n=t.updateQueue;n.lastEffect=null,n.events=null,n.stores=null,n.memoCache!=null&&(n.memoCache.index=0)}o.H=qh,n=l(e,a)}while(oa);return n}function Uh(){var t=o.H,l=t.useState()[0];return l=typeof l.then=="function"?iu(l):l,t=t.useState()[0],(yt!==null?yt.memoizedState:null)!==t&&(lt.flags|=1024),l}function ki(){var t=nn!==0;return nn=0,t}function Wi(t,l,e){l.updateQueue=t.updateQueue,l.flags&=-2053,t.lanes&=~e}function $i(t){if(un){for(t=t.memoizedState;t!==null;){var l=t.queue;l!==null&&(l.pending=null),t=t.next}un=!1}ae=0,Yt=yt=lt=null,oa=!1,nu=nn=0,ra=null}function cl(){var t={memoizedState:null,baseState:null,baseQueue:null,queue:null,next:null};return Yt===null?lt.memoizedState=Yt=t:Yt=Yt.next=t,Yt}function Bt(){if(yt===null){var t=lt.alternate;t=t!==null?t.memoizedState:null}else t=yt.next;var l=Yt===null?lt.memoizedState:Yt.next;if(l!==null)Yt=l,yt=t;else{if(t===null)throw lt.alternate===null?Error(y(467)):Error(y(310));yt=t,t={memoizedState:yt.memoizedState,baseState:yt.baseState,baseQueue:yt.baseQueue,queue:yt.queue,next:null},Yt===null?lt.memoizedState=Yt=t:Yt=Yt.next=t}return Yt}function Fi(){return{lastEffect:null,events:null,stores:null,memoCache:null}}function iu(t){var l=nu;return nu+=1,ra===null&&(ra=[]),t=Rs(ra,t,l),l=lt,(Yt===null?l.memoizedState:Yt.next)===null&&(l=l.alternate,o.H=l===null||l.memoizedState===null?So:bo),t}function cn(t){if(t!==null&&typeof t=="object"){if(typeof t.then=="function")return iu(t);if(t.$$typeof===F)return tl(t)}throw Error(y(438,String(t)))}function Ii(t){var l=null,e=lt.updateQueue;if(e!==null&&(l=e.memoCache),l==null){var a=lt.alternate;a!==null&&(a=a.updateQueue,a!==null&&(a=a.memoCache,a!=null&&(l={data:a.data.map(function(u){return u.slice()}),index:0})))}if(l==null&&(l={data:[],index:0}),e===null&&(e=Fi(),lt.updateQueue=e),e.memoCache=l,e=l.data[l.index],e===void 0)for(e=l.data[l.index]=Array(t),a=0;a<t;a++)e[a]=vt;return l.index++,e}function Zl(t,l){return typeof l=="function"?l(t):l}function fn(t){var l=Bt();return Pi(l,yt,t)}function Pi(t,l,e){var a=t.queue;if(a===null)throw Error(y(311));a.lastRenderedReducer=e;var u=t.baseQueue,n=a.pending;if(n!==null){if(u!==null){var i=u.next;u.next=n.next,n.next=i}l.baseQueue=u=n,a.pending=null}if(n=t.baseState,u===null)t.memoizedState=n;else{l=u.next;var c=i=null,f=null,v=l,T=!1;do{var O=v.lane&-536870913;if(O!==v.lane?(ct&O)===O:(ae&O)===O){var g=v.revertLane;if(g===0)f!==null&&(f=f.next={lane:0,revertLane:0,action:v.action,hasEagerState:v.hasEagerState,eagerState:v.eagerState,next:null}),O===ca&&(T=!0);else if((ae&g)===g){v=v.next,g===ca&&(T=!0);continue}else O={lane:0,revertLane:v.revertLane,action:v.action,hasEagerState:v.hasEagerState,eagerState:v.eagerState,next:null},f===null?(c=f=O,i=n):f=f.next=O,lt.lanes|=g,oe|=g;O=v.action,qe&&e(n,O),n=v.hasEagerState?v.eagerState:e(n,O)}else g={lane:O,revertLane:v.revertLane,action:v.action,hasEagerState:v.hasEagerState,eagerState:v.eagerState,next:null},f===null?(c=f=g,i=n):f=f.next=g,lt.lanes|=O,oe|=O;v=v.next}while(v!==null&&v!==l);if(f===null?i=n:f.next=c,!ol(n,t.memoizedState)&&(Vt=!0,T&&(e=fa,e!==null)))throw e;t.memoizedState=n,t.baseState=i,t.baseQueue=f,a.lastRenderedState=n}return u===null&&(a.lanes=0),[t.memoizedState,a.dispatch]}function tc(t){var l=Bt(),e=l.queue;if(e===null)throw Error(y(311));e.lastRenderedReducer=t;var a=e.dispatch,u=e.pending,n=l.memoizedState;if(u!==null){e.pending=null;var i=u=u.next;do n=t(n,i.action),i=i.next;while(i!==u);ol(n,l.memoizedState)||(Vt=!0),l.memoizedState=n,l.baseQueue===null&&(l.baseState=n),e.lastRenderedState=n}return[n,a]}function Ys(t,l,e){var a=lt,u=Bt(),n=rt;if(n){if(e===void 0)throw Error(y(407));e=e()}else e=l();var i=!ol((yt||u).memoizedState,e);i&&(u.memoizedState=e,Vt=!0),u=u.queue;var c=Xs.bind(null,a,u,t);if(cu(2048,8,c,[t]),u.getSnapshot!==l||i||Yt!==null&&Yt.memoizedState.tag&1){if(a.flags|=2048,da(9,sn(),Gs.bind(null,a,u,e,l),null),Tt===null)throw Error(y(349));n||(ae&124)!==0||Bs(a,l,e)}return e}function Bs(t,l,e){t.flags|=16384,t={getSnapshot:l,value:e},l=lt.updateQueue,l===null?(l=Fi(),lt.updateQueue=l,l.stores=[t]):(e=l.stores,e===null?l.stores=[t]:e.push(t))}function Gs(t,l,e,a){l.value=e,l.getSnapshot=a,Qs(l)&&Zs(t)}function Xs(t,l,e){return e(function(){Qs(l)&&Zs(t)})}function Qs(t){var l=t.getSnapshot;t=t.value;try{var e=l();return!ol(t,e)}catch{return!0}}function Zs(t){var l=aa(t,2);l!==null&&yl(l,t,2)}function lc(t){var l=cl();if(typeof t=="function"){var e=t;if(t=e(),qe){R(!0);try{e()}finally{R(!1)}}}return l.memoizedState=l.baseState=t,l.queue={pending:null,lanes:0,dispatch:null,lastRenderedReducer:Zl,lastRenderedState:t},l}function Ls(t,l,e,a){return t.baseState=e,Pi(t,yt,typeof a=="function"?a:Zl)}function Nh(t,l,e,a,u){if(rn(t))throw Error(y(485));if(t=l.action,t!==null){var n={payload:u,action:t,next:null,isTransition:!0,status:"pending",value:null,reason:null,listeners:[],then:function(i){n.listeners.push(i)}};o.T!==null?e(!0):n.isTransition=!1,a(n),e=l.pending,e===null?(n.next=l.pending=n,Vs(l,n)):(n.next=e.next,l.pending=e.next=n)}}function Vs(t,l){var e=l.action,a=l.payload,u=t.state;if(l.isTransition){var n=o.T,i={};o.T=i;try{var c=e(u,a),f=o.S;f!==null&&f(i,c),Ks(t,l,c)}catch(v){ec(t,l,v)}finally{o.T=n}}else try{n=e(u,a),Ks(t,l,n)}catch(v){ec(t,l,v)}}function Ks(t,l,e){e!==null&&typeof e=="object"&&typeof e.then=="function"?e.then(function(a){ws(t,l,a)},function(a){return ec(t,l,a)}):ws(t,l,e)}function ws(t,l,e){l.status="fulfilled",l.value=e,Js(l),t.state=e,l=t.pending,l!==null&&(e=l.next,e===l?t.pending=null:(e=e.next,l.next=e,Vs(t,e)))}function ec(t,l,e){var a=t.pending;if(t.pending=null,a!==null){a=a.next;do l.status="rejected",l.reason=e,Js(l),l=l.next;while(l!==a)}t.action=null}function Js(t){t=t.listeners;for(var l=0;l<t.length;l++)(0,t[l])()}function ks(t,l){return l}function Ws(t,l){if(rt){var e=Tt.formState;if(e!==null){t:{var a=lt;if(rt){if(Rt){l:{for(var u=Rt,n=Ul;u.nodeType!==8;){if(!n){u=null;break l}if(u=_l(u.nextSibling),u===null){u=null;break l}}n=u.data,u=n==="F!"||n==="F"?u:null}if(u){Rt=_l(u.nextSibling),a=u.data==="F!";break t}}xe(a)}a=!1}a&&(l=e[0])}}return e=cl(),e.memoizedState=e.baseState=l,a={pending:null,lanes:0,dispatch:null,lastRenderedReducer:ks,lastRenderedState:l},e.queue=a,e=vo.bind(null,lt,a),a.dispatch=e,a=lc(!1),n=cc.bind(null,lt,!1,a.queue),a=cl(),u={state:l,dispatch:null,action:t,pending:null},a.queue=u,e=Nh.bind(null,lt,u,n,e),u.dispatch=e,a.memoizedState=t,[l,e,!1]}function $s(t){var l=Bt();return Fs(l,yt,t)}function Fs(t,l,e){if(l=Pi(t,l,ks)[0],t=fn(Zl)[0],typeof l=="object"&&l!==null&&typeof l.then=="function")try{var a=iu(l)}catch(i){throw i===tu?ln:i}else a=l;l=Bt();var u=l.queue,n=u.dispatch;return e!==l.memoizedState&&(lt.flags|=2048,da(9,sn(),xh.bind(null,u,e),null)),[a,n,t]}function xh(t,l){t.action=l}function Is(t){var l=Bt(),e=yt;if(e!==null)return Fs(l,e,t);Bt(),l=l.memoizedState,e=Bt();var a=e.queue.dispatch;return e.memoizedState=t,[l,a,!1]}function da(t,l,e,a){return t={tag:t,create:e,deps:a,inst:l,next:null},l=lt.updateQueue,l===null&&(l=Fi(),lt.updateQueue=l),e=l.lastEffect,e===null?l.lastEffect=t.next=t:(a=e.next,e.next=t,t.next=a,l.lastEffect=t),t}function sn(){return{destroy:void 0,resource:void 0}}function Ps(){return Bt().memoizedState}function on(t,l,e,a){var u=cl();a=a===void 0?null:a,lt.flags|=t,u.memoizedState=da(1|l,sn(),e,a)}function cu(t,l,e,a){var u=Bt();a=a===void 0?null:a;var n=u.memoizedState.inst;yt!==null&&a!==null&&wi(a,yt.memoizedState.deps)?u.memoizedState=da(l,n,e,a):(lt.flags|=t,u.memoizedState=da(1|l,n,e,a))}function to(t,l){on(8390656,8,t,l)}function lo(t,l){cu(2048,8,t,l)}function eo(t,l){return cu(4,2,t,l)}function ao(t,l){return cu(4,4,t,l)}function uo(t,l){if(typeof l=="function"){t=t();var e=l(t);return function(){typeof e=="function"?e():l(null)}}if(l!=null)return t=t(),l.current=t,function(){l.current=null}}function no(t,l,e){e=e!=null?e.concat([t]):null,cu(4,4,uo.bind(null,l,t),e)}function ac(){}function io(t,l){var e=Bt();l=l===void 0?null:l;var a=e.memoizedState;return l!==null&&wi(l,a[1])?a[0]:(e.memoizedState=[t,l],t)}function co(t,l){var e=Bt();l=l===void 0?null:l;var a=e.memoizedState;if(l!==null&&wi(l,a[1]))return a[0];if(a=t(),qe){R(!0);try{t()}finally{R(!1)}}return e.memoizedState=[a,l],a}function uc(t,l,e){return e===void 0||(ae&1073741824)!==0?t.memoizedState=l:(t.memoizedState=e,t=rr(),lt.lanes|=t,oe|=t,e)}function fo(t,l,e,a){return ol(e,l)?e:sa.current!==null?(t=uc(t,e,a),ol(t,l)||(Vt=!0),t):(ae&42)===0?(Vt=!0,t.memoizedState=e):(t=rr(),lt.lanes|=t,oe|=t,l)}function so(t,l,e,a,u){var n=E.p;E.p=n!==0&&8>n?n:8;var i=o.T,c={};o.T=c,cc(t,!1,l,e);try{var f=u(),v=o.S;if(v!==null&&v(c,f),f!==null&&typeof f=="object"&&typeof f.then=="function"){var T=_h(f,a);fu(t,l,T,vl(t))}else fu(t,l,a,vl(t))}catch(O){fu(t,l,{then:function(){},status:"rejected",reason:O},vl())}finally{E.p=n,o.T=i}}function Hh(){}function nc(t,l,e,a){if(t.tag!==5)throw Error(y(476));var u=oo(t).queue;so(t,u,l,N,e===null?Hh:function(){return ro(t),e(a)})}function oo(t){var l=t.memoizedState;if(l!==null)return l;l={memoizedState:N,baseState:N,baseQueue:null,queue:{pending:null,lanes:0,dispatch:null,lastRenderedReducer:Zl,lastRenderedState:N},next:null};var e={};return l.next={memoizedState:e,baseState:e,baseQueue:null,queue:{pending:null,lanes:0,dispatch:null,lastRenderedReducer:Zl,lastRenderedState:e},next:null},t.memoizedState=l,t=t.alternate,t!==null&&(t.memoizedState=l),l}function ro(t){var l=oo(t).next.queue;fu(t,l,{},vl())}function ic(){return tl(Du)}function ho(){return Bt().memoizedState}function mo(){return Bt().memoizedState}function jh(t){for(var l=t.return;l!==null;){switch(l.tag){case 24:case 3:var e=vl();t=le(e);var a=ee(l,t,e);a!==null&&(yl(a,l,e),eu(a,l,e)),l={cache:qi()},t.payload=l;return}l=l.return}}function Ch(t,l,e){var a=vl();e={lane:a,revertLane:0,action:e,hasEagerState:!1,eagerState:null,next:null},rn(t)?yo(l,e):(e=Di(t,l,e,a),e!==null&&(yl(e,t,a),go(e,l,a)))}function vo(t,l,e){var a=vl();fu(t,l,e,a)}function fu(t,l,e,a){var u={lane:a,revertLane:0,action:e,hasEagerState:!1,eagerState:null,next:null};if(rn(t))yo(l,u);else{var n=t.alternate;if(t.lanes===0&&(n===null||n.lanes===0)&&(n=l.lastRenderedReducer,n!==null))try{var i=l.lastRenderedState,c=n(i,e);if(u.hasEagerState=!0,u.eagerState=c,ol(c,i))return Ju(t,l,u,0),Tt===null&&wu(),!1}catch{}finally{}if(e=Di(t,l,u,a),e!==null)return yl(e,t,a),go(e,l,a),!0}return!1}function cc(t,l,e,a){if(a={lane:2,revertLane:Gc(),action:a,hasEagerState:!1,eagerState:null,next:null},rn(t)){if(l)throw Error(y(479))}else l=Di(t,e,a,2),l!==null&&yl(l,t,2)}function rn(t){var l=t.alternate;return t===lt||l!==null&&l===lt}function yo(t,l){oa=un=!0;var e=t.pending;e===null?l.next=l:(l.next=e.next,e.next=l),t.pending=l}function go(t,l,e){if((e&4194048)!==0){var a=l.lanes;a&=t.pendingLanes,e|=a,l.lanes=e,Mf(t,e)}}var dn={readContext:tl,use:cn,useCallback:jt,useContext:jt,useEffect:jt,useImperativeHandle:jt,useLayoutEffect:jt,useInsertionEffect:jt,useMemo:jt,useReducer:jt,useRef:jt,useState:jt,useDebugValue:jt,useDeferredValue:jt,useTransition:jt,useSyncExternalStore:jt,useId:jt,useHostTransitionStatus:jt,useFormState:jt,useActionState:jt,useOptimistic:jt,useMemoCache:jt,useCacheRefresh:jt},So={readContext:tl,use:cn,useCallback:function(t,l){return cl().memoizedState=[t,l===void 0?null:l],t},useContext:tl,useEffect:to,useImperativeHandle:function(t,l,e){e=e!=null?e.concat([t]):null,on(4194308,4,uo.bind(null,l,t),e)},useLayoutEffect:function(t,l){return on(4194308,4,t,l)},useInsertionEffect:function(t,l){on(4,2,t,l)},useMemo:function(t,l){var e=cl();l=l===void 0?null:l;var a=t();if(qe){R(!0);try{t()}finally{R(!1)}}return e.memoizedState=[a,l],a},useReducer:function(t,l,e){var a=cl();if(e!==void 0){var u=e(l);if(qe){R(!0);try{e(l)}finally{R(!1)}}}else u=l;return a.memoizedState=a.baseState=u,t={pending:null,lanes:0,dispatch:null,lastRenderedReducer:t,lastRenderedState:u},a.queue=t,t=t.dispatch=Ch.bind(null,lt,t),[a.memoizedState,t]},useRef:function(t){var l=cl();return t={current:t},l.memoizedState=t},useState:function(t){t=lc(t);var l=t.queue,e=vo.bind(null,lt,l);return l.dispatch=e,[t.memoizedState,e]},useDebugValue:ac,useDeferredValue:function(t,l){var e=cl();return uc(e,t,l)},useTransition:function(){var t=lc(!1);return t=so.bind(null,lt,t.queue,!0,!1),cl().memoizedState=t,[!1,t]},useSyncExternalStore:function(t,l,e){var a=lt,u=cl();if(rt){if(e===void 0)throw Error(y(407));e=e()}else{if(e=l(),Tt===null)throw Error(y(349));(ct&124)!==0||Bs(a,l,e)}u.memoizedState=e;var n={value:e,getSnapshot:l};return u.queue=n,to(Xs.bind(null,a,n,t),[t]),a.flags|=2048,da(9,sn(),Gs.bind(null,a,n,e,l),null),e},useId:function(){var t=cl(),l=Tt.identifierPrefix;if(rt){var e=Gl,a=Bl;e=(a&~(1<<32-B(a)-1)).toString(32)+e,l="«"+l+"R"+e,e=nn++,0<e&&(l+="H"+e.toString(32)),l+="»"}else e=Rh++,l="«"+l+"r"+e.toString(32)+"»";return t.memoizedState=l},useHostTransitionStatus:ic,useFormState:Ws,useActionState:Ws,useOptimistic:function(t){var l=cl();l.memoizedState=l.baseState=t;var e={pending:null,lanes:0,dispatch:null,lastRenderedReducer:null,lastRenderedState:null};return l.queue=e,l=cc.bind(null,lt,!0,e),e.dispatch=l,[t,l]},useMemoCache:Ii,useCacheRefresh:function(){return cl().memoizedState=jh.bind(null,lt)}},bo={readContext:tl,use:cn,useCallback:io,useContext:tl,useEffect:lo,useImperativeHandle:no,useInsertionEffect:eo,useLayoutEffect:ao,useMemo:co,useReducer:fn,useRef:Ps,useState:function(){return fn(Zl)},useDebugValue:ac,useDeferredValue:function(t,l){var e=Bt();return fo(e,yt.memoizedState,t,l)},useTransition:function(){var t=fn(Zl)[0],l=Bt().memoizedState;return[typeof t=="boolean"?t:iu(t),l]},useSyncExternalStore:Ys,useId:ho,useHostTransitionStatus:ic,useFormState:$s,useActionState:$s,useOptimistic:function(t,l){var e=Bt();return Ls(e,yt,t,l)},useMemoCache:Ii,useCacheRefresh:mo},qh={readContext:tl,use:cn,useCallback:io,useContext:tl,useEffect:lo,useImperativeHandle:no,useInsertionEffect:eo,useLayoutEffect:ao,useMemo:co,useReducer:tc,useRef:Ps,useState:function(){return tc(Zl)},useDebugValue:ac,useDeferredValue:function(t,l){var e=Bt();return yt===null?uc(e,t,l):fo(e,yt.memoizedState,t,l)},useTransition:function(){var t=tc(Zl)[0],l=Bt().memoizedState;return[typeof t=="boolean"?t:iu(t),l]},useSyncExternalStore:Ys,useId:ho,useHostTransitionStatus:ic,useFormState:Is,useActionState:Is,useOptimistic:function(t,l){var e=Bt();return yt!==null?Ls(e,yt,t,l):(e.baseState=t,[t,e.queue.dispatch])},useMemoCache:Ii,useCacheRefresh:mo},ha=null,su=0;function hn(t){var l=su;return su+=1,ha===null&&(ha=[]),Rs(ha,t,l)}function ou(t,l){l=l.props.ref,t.ref=l!==void 0?l:null}function mn(t,l){throw l.$$typeof===ft?Error(y(525)):(t=Object.prototype.toString.call(l),Error(y(31,t==="[object Object]"?"object with keys {"+Object.keys(l).join(", ")+"}":t)))}function po(t){var l=t._init;return l(t._payload)}function To(t){function l(d,r){if(t){var m=d.deletions;m===null?(d.deletions=[r],d.flags|=16):m.push(r)}}function e(d,r){if(!t)return null;for(;r!==null;)l(d,r),r=r.sibling;return null}function a(d){for(var r=new Map;d!==null;)d.key!==null?r.set(d.key,d):r.set(d.index,d),d=d.sibling;return r}function u(d,r){return d=Yl(d,r),d.index=0,d.sibling=null,d}function n(d,r,m){return d.index=m,t?(m=d.alternate,m!==null?(m=m.index,m<r?(d.flags|=67108866,r):m):(d.flags|=67108866,r)):(d.flags|=1048576,r)}function i(d){return t&&d.alternate===null&&(d.flags|=67108866),d}function c(d,r,m,A){return r===null||r.tag!==6?(r=_i(m,d.mode,A),r.return=d,r):(r=u(r,m),r.return=d,r)}function f(d,r,m,A){var G=m.type;return G===At?T(d,r,m.props.children,A,m.key):r!==null&&(r.elementType===G||typeof G=="object"&&G!==null&&G.$$typeof===Nt&&po(G)===r.type)?(r=u(r,m.props),ou(r,m),r.return=d,r):(r=Wu(m.type,m.key,m.props,null,d.mode,A),ou(r,m),r.return=d,r)}function v(d,r,m,A){return r===null||r.tag!==4||r.stateNode.containerInfo!==m.containerInfo||r.stateNode.implementation!==m.implementation?(r=Ri(m,d.mode,A),r.return=d,r):(r=u(r,m.children||[]),r.return=d,r)}function T(d,r,m,A,G){return r===null||r.tag!==7?(r=_e(m,d.mode,A,G),r.return=d,r):(r=u(r,m),r.return=d,r)}function O(d,r,m){if(typeof r=="string"&&r!==""||typeof r=="number"||typeof r=="bigint")return r=_i(""+r,d.mode,m),r.return=d,r;if(typeof r=="object"&&r!==null){switch(r.$$typeof){case et:return m=Wu(r.type,r.key,r.props,null,d.mode,m),ou(m,r),m.return=d,m;case P:return r=Ri(r,d.mode,m),r.return=d,r;case Nt:var A=r._init;return r=A(r._payload),O(d,r,m)}if(U(r)||p(r))return r=_e(r,d.mode,m,null),r.return=d,r;if(typeof r.then=="function")return O(d,hn(r),m);if(r.$$typeof===F)return O(d,Pu(d,r),m);mn(d,r)}return null}function g(d,r,m,A){var G=r!==null?r.key:null;if(typeof m=="string"&&m!==""||typeof m=="number"||typeof m=="bigint")return G!==null?null:c(d,r,""+m,A);if(typeof m=="object"&&m!==null){switch(m.$$typeof){case et:return m.key===G?f(d,r,m,A):null;case P:return m.key===G?v(d,r,m,A):null;case Nt:return G=m._init,m=G(m._payload),g(d,r,m,A)}if(U(m)||p(m))return G!==null?null:T(d,r,m,A,null);if(typeof m.then=="function")return g(d,r,hn(m),A);if(m.$$typeof===F)return g(d,r,Pu(d,m),A);mn(d,m)}return null}function S(d,r,m,A,G){if(typeof A=="string"&&A!==""||typeof A=="number"||typeof A=="bigint")return d=d.get(m)||null,c(r,d,""+A,G);if(typeof A=="object"&&A!==null){switch(A.$$typeof){case et:return d=d.get(A.key===null?m:A.key)||null,f(r,d,A,G);case P:return d=d.get(A.key===null?m:A.key)||null,v(r,d,A,G);case Nt:var at=A._init;return A=at(A._payload),S(d,r,m,A,G)}if(U(A)||p(A))return d=d.get(m)||null,T(r,d,A,G,null);if(typeof A.then=="function")return S(d,r,m,hn(A),G);if(A.$$typeof===F)return S(d,r,m,Pu(r,A),G);mn(r,A)}return null}function k(d,r,m,A){for(var G=null,at=null,V=r,w=r=0,wt=null;V!==null&&w<m.length;w++){V.index>w?(wt=V,V=null):wt=V.sibling;var st=g(d,V,m[w],A);if(st===null){V===null&&(V=wt);break}t&&V&&st.alternate===null&&l(d,V),r=n(st,r,w),at===null?G=st:at.sibling=st,at=st,V=wt}if(w===m.length)return e(d,V),rt&&Ue(d,w),G;if(V===null){for(;w<m.length;w++)V=O(d,m[w],A),V!==null&&(r=n(V,r,w),at===null?G=V:at.sibling=V,at=V);return rt&&Ue(d,w),G}for(V=a(V);w<m.length;w++)wt=S(V,d,w,m[w],A),wt!==null&&(t&&wt.alternate!==null&&V.delete(wt.key===null?w:wt.key),r=n(wt,r,w),at===null?G=wt:at.sibling=wt,at=wt);return t&&V.forEach(function(be){return l(d,be)}),rt&&Ue(d,w),G}function K(d,r,m,A){if(m==null)throw Error(y(151));for(var G=null,at=null,V=r,w=r=0,wt=null,st=m.next();V!==null&&!st.done;w++,st=m.next()){V.index>w?(wt=V,V=null):wt=V.sibling;var be=g(d,V,st.value,A);if(be===null){V===null&&(V=wt);break}t&&V&&be.alternate===null&&l(d,V),r=n(be,r,w),at===null?G=be:at.sibling=be,at=be,V=wt}if(st.done)return e(d,V),rt&&Ue(d,w),G;if(V===null){for(;!st.done;w++,st=m.next())st=O(d,st.value,A),st!==null&&(r=n(st,r,w),at===null?G=st:at.sibling=st,at=st);return rt&&Ue(d,w),G}for(V=a(V);!st.done;w++,st=m.next())st=S(V,d,w,st.value,A),st!==null&&(t&&st.alternate!==null&&V.delete(st.key===null?w:st.key),r=n(st,r,w),at===null?G=st:at.sibling=st,at=st);return t&&V.forEach(function(Ym){return l(d,Ym)}),rt&&Ue(d,w),G}function St(d,r,m,A){if(typeof m=="object"&&m!==null&&m.type===At&&m.key===null&&(m=m.props.children),typeof m=="object"&&m!==null){switch(m.$$typeof){case et:t:{for(var G=m.key;r!==null;){if(r.key===G){if(G=m.type,G===At){if(r.tag===7){e(d,r.sibling),A=u(r,m.props.children),A.return=d,d=A;break t}}else if(r.elementType===G||typeof G=="object"&&G!==null&&G.$$typeof===Nt&&po(G)===r.type){e(d,r.sibling),A=u(r,m.props),ou(A,m),A.return=d,d=A;break t}e(d,r);break}else l(d,r);r=r.sibling}m.type===At?(A=_e(m.props.children,d.mode,A,m.key),A.return=d,d=A):(A=Wu(m.type,m.key,m.props,null,d.mode,A),ou(A,m),A.return=d,d=A)}return i(d);case P:t:{for(G=m.key;r!==null;){if(r.key===G)if(r.tag===4&&r.stateNode.containerInfo===m.containerInfo&&r.stateNode.implementation===m.implementation){e(d,r.sibling),A=u(r,m.children||[]),A.return=d,d=A;break t}else{e(d,r);break}else l(d,r);r=r.sibling}A=Ri(m,d.mode,A),A.return=d,d=A}return i(d);case Nt:return G=m._init,m=G(m._payload),St(d,r,m,A)}if(U(m))return k(d,r,m,A);if(p(m)){if(G=p(m),typeof G!="function")throw Error(y(150));return m=G.call(m),K(d,r,m,A)}if(typeof m.then=="function")return St(d,r,hn(m),A);if(m.$$typeof===F)return St(d,r,Pu(d,m),A);mn(d,m)}return typeof m=="string"&&m!==""||typeof m=="number"||typeof m=="bigint"?(m=""+m,r!==null&&r.tag===6?(e(d,r.sibling),A=u(r,m),A.return=d,d=A):(e(d,r),A=_i(m,d.mode,A),A.return=d,d=A),i(d)):e(d,r)}return function(d,r,m,A){try{su=0;var G=St(d,r,m,A);return ha=null,G}catch(V){if(V===tu||V===ln)throw V;var at=rl(29,V,null,d.mode);return at.lanes=A,at.return=d,at}finally{}}}var ma=To(!0),Eo=To(!1),Al=z(null),Nl=null;function ue(t){var l=t.alternate;j(Xt,Xt.current&1),j(Al,t),Nl===null&&(l===null||sa.current!==null||l.memoizedState!==null)&&(Nl=t)}function Ao(t){if(t.tag===22){if(j(Xt,Xt.current),j(Al,t),Nl===null){var l=t.alternate;l!==null&&l.memoizedState!==null&&(Nl=t)}}else ne()}function ne(){j(Xt,Xt.current),j(Al,Al.current)}function Ll(t){Y(Al),Nl===t&&(Nl=null),Y(Xt)}var Xt=z(0);function vn(t){for(var l=t;l!==null;){if(l.tag===13){var e=l.memoizedState;if(e!==null&&(e=e.dehydrated,e===null||e.data==="$?"||Fc(e)))return l}else if(l.tag===19&&l.memoizedProps.revealOrder!==void 0){if((l.flags&128)!==0)return l}else if(l.child!==null){l.child.return=l,l=l.child;continue}if(l===t)break;for(;l.sibling===null;){if(l.return===null||l.return===t)return null;l=l.return}l.sibling.return=l.return,l=l.sibling}return null}function fc(t,l,e,a){l=t.memoizedState,e=e(a,l),e=e==null?l:X({},l,e),t.memoizedState=e,t.lanes===0&&(t.updateQueue.baseState=e)}var sc={enqueueSetState:function(t,l,e){t=t._reactInternals;var a=vl(),u=le(a);u.payload=l,e!=null&&(u.callback=e),l=ee(t,u,a),l!==null&&(yl(l,t,a),eu(l,t,a))},enqueueReplaceState:function(t,l,e){t=t._reactInternals;var a=vl(),u=le(a);u.tag=1,u.payload=l,e!=null&&(u.callback=e),l=ee(t,u,a),l!==null&&(yl(l,t,a),eu(l,t,a))},enqueueForceUpdate:function(t,l){t=t._reactInternals;var e=vl(),a=le(e);a.tag=2,l!=null&&(a.callback=l),l=ee(t,a,e),l!==null&&(yl(l,t,e),eu(l,t,e))}};function Mo(t,l,e,a,u,n,i){return t=t.stateNode,typeof t.shouldComponentUpdate=="function"?t.shouldComponentUpdate(a,n,i):l.prototype&&l.prototype.isPureReactComponent?!wa(e,a)||!wa(u,n):!0}function Oo(t,l,e,a){t=l.state,typeof l.componentWillReceiveProps=="function"&&l.componentWillReceiveProps(e,a),typeof l.UNSAFE_componentWillReceiveProps=="function"&&l.UNSAFE_componentWillReceiveProps(e,a),l.state!==t&&sc.enqueueReplaceState(l,l.state,null)}function Ye(t,l){var e=l;if("ref"in l){e={};for(var a in l)a!=="ref"&&(e[a]=l[a])}if(t=t.defaultProps){e===l&&(e=X({},e));for(var u in t)e[u]===void 0&&(e[u]=t[u])}return e}var yn=typeof reportError=="function"?reportError:function(t){if(typeof window=="object"&&typeof window.ErrorEvent=="function"){var l=new window.ErrorEvent("error",{bubbles:!0,cancelable:!0,message:typeof t=="object"&&t!==null&&typeof t.message=="string"?String(t.message):String(t),error:t});if(!window.dispatchEvent(l))return}else if(typeof process=="object"&&typeof process.emit=="function"){process.emit("uncaughtException",t);return}console.error(t)};function Do(t){yn(t)}function zo(t){console.error(t)}function _o(t){yn(t)}function gn(t,l){try{var e=t.onUncaughtError;e(l.value,{componentStack:l.stack})}catch(a){setTimeout(function(){throw a})}}function Ro(t,l,e){try{var a=t.onCaughtError;a(e.value,{componentStack:e.stack,errorBoundary:l.tag===1?l.stateNode:null})}catch(u){setTimeout(function(){throw u})}}function oc(t,l,e){return e=le(e),e.tag=3,e.payload={element:null},e.callback=function(){gn(t,l)},e}function Uo(t){return t=le(t),t.tag=3,t}function No(t,l,e,a){var u=e.type.getDerivedStateFromError;if(typeof u=="function"){var n=a.value;t.payload=function(){return u(n)},t.callback=function(){Ro(l,e,a)}}var i=e.stateNode;i!==null&&typeof i.componentDidCatch=="function"&&(t.callback=function(){Ro(l,e,a),typeof u!="function"&&(re===null?re=new Set([this]):re.add(this));var c=a.stack;this.componentDidCatch(a.value,{componentStack:c!==null?c:""})})}function Yh(t,l,e,a,u){if(e.flags|=32768,a!==null&&typeof a=="object"&&typeof a.then=="function"){if(l=e.alternate,l!==null&&Fa(l,e,u,!0),e=Al.current,e!==null){switch(e.tag){case 13:return Nl===null?jc():e.alternate===null&&Ut===0&&(Ut=3),e.flags&=-257,e.flags|=65536,e.lanes=u,a===Gi?e.flags|=16384:(l=e.updateQueue,l===null?e.updateQueue=new Set([a]):l.add(a),qc(t,a,u)),!1;case 22:return e.flags|=65536,a===Gi?e.flags|=16384:(l=e.updateQueue,l===null?(l={transitions:null,markerInstances:null,retryQueue:new Set([a])},e.updateQueue=l):(e=l.retryQueue,e===null?l.retryQueue=new Set([a]):e.add(a)),qc(t,a,u)),!1}throw Error(y(435,e.tag))}return qc(t,a,u),jc(),!1}if(rt)return l=Al.current,l!==null?((l.flags&65536)===0&&(l.flags|=256),l.flags|=65536,l.lanes=u,a!==xi&&(t=Error(y(422),{cause:a}),$a(bl(t,e)))):(a!==xi&&(l=Error(y(423),{cause:a}),$a(bl(l,e))),t=t.current.alternate,t.flags|=65536,u&=-u,t.lanes|=u,a=bl(a,e),u=oc(t.stateNode,a,u),Zi(t,u),Ut!==4&&(Ut=2)),!1;var n=Error(y(520),{cause:a});if(n=bl(n,e),gu===null?gu=[n]:gu.push(n),Ut!==4&&(Ut=2),l===null)return!0;a=bl(a,e),e=l;do{switch(e.tag){case 3:return e.flags|=65536,t=u&-u,e.lanes|=t,t=oc(e.stateNode,a,t),Zi(e,t),!1;case 1:if(l=e.type,n=e.stateNode,(e.flags&128)===0&&(typeof l.getDerivedStateFromError=="function"||n!==null&&typeof n.componentDidCatch=="function"&&(re===null||!re.has(n))))return e.flags|=65536,u&=-u,e.lanes|=u,u=Uo(u),No(u,t,e,a),Zi(e,u),!1}e=e.return}while(e!==null);return!1}var xo=Error(y(461)),Vt=!1;function kt(t,l,e,a){l.child=t===null?Eo(l,null,e,a):ma(l,t.child,e,a)}function Ho(t,l,e,a,u){e=e.render;var n=l.ref;if("ref"in a){var i={};for(var c in a)c!=="ref"&&(i[c]=a[c])}else i=a;return je(l),a=Ji(t,l,e,i,n,u),c=ki(),t!==null&&!Vt?(Wi(t,l,u),Vl(t,l,u)):(rt&&c&&Ui(l),l.flags|=1,kt(t,l,a,u),l.child)}function jo(t,l,e,a,u){if(t===null){var n=e.type;return typeof n=="function"&&!zi(n)&&n.defaultProps===void 0&&e.compare===null?(l.tag=15,l.type=n,Co(t,l,n,a,u)):(t=Wu(e.type,null,a,l,l.mode,u),t.ref=l.ref,t.return=l,l.child=t)}if(n=t.child,!Sc(t,u)){var i=n.memoizedProps;if(e=e.compare,e=e!==null?e:wa,e(i,a)&&t.ref===l.ref)return Vl(t,l,u)}return l.flags|=1,t=Yl(n,a),t.ref=l.ref,t.return=l,l.child=t}function Co(t,l,e,a,u){if(t!==null){var n=t.memoizedProps;if(wa(n,a)&&t.ref===l.ref)if(Vt=!1,l.pendingProps=a=n,Sc(t,u))(t.flags&131072)!==0&&(Vt=!0);else return l.lanes=t.lanes,Vl(t,l,u)}return rc(t,l,e,a,u)}function qo(t,l,e){var a=l.pendingProps,u=a.children,n=t!==null?t.memoizedState:null;if(a.mode==="hidden"){if((l.flags&128)!==0){if(a=n!==null?n.baseLanes|e:e,t!==null){for(u=l.child=t.child,n=0;u!==null;)n=n|u.lanes|u.childLanes,u=u.sibling;l.childLanes=n&~a}else l.childLanes=0,l.child=null;return Yo(t,l,a,e)}if((e&536870912)!==0)l.memoizedState={baseLanes:0,cachePool:null},t!==null&&tn(l,n!==null?n.cachePool:null),n!==null?js(l,n):Vi(),Ao(l);else return l.lanes=l.childLanes=536870912,Yo(t,l,n!==null?n.baseLanes|e:e,e)}else n!==null?(tn(l,n.cachePool),js(l,n),ne(),l.memoizedState=null):(t!==null&&tn(l,null),Vi(),ne());return kt(t,l,u,e),l.child}function Yo(t,l,e,a){var u=Bi();return u=u===null?null:{parent:Gt._currentValue,pool:u},l.memoizedState={baseLanes:e,cachePool:u},t!==null&&tn(l,null),Vi(),Ao(l),t!==null&&Fa(t,l,a,!0),null}function Sn(t,l){var e=l.ref;if(e===null)t!==null&&t.ref!==null&&(l.flags|=4194816);else{if(typeof e!="function"&&typeof e!="object")throw Error(y(284));(t===null||t.ref!==e)&&(l.flags|=4194816)}}function rc(t,l,e,a,u){return je(l),e=Ji(t,l,e,a,void 0,u),a=ki(),t!==null&&!Vt?(Wi(t,l,u),Vl(t,l,u)):(rt&&a&&Ui(l),l.flags|=1,kt(t,l,e,u),l.child)}function Bo(t,l,e,a,u,n){return je(l),l.updateQueue=null,e=qs(l,a,e,u),Cs(t),a=ki(),t!==null&&!Vt?(Wi(t,l,n),Vl(t,l,n)):(rt&&a&&Ui(l),l.flags|=1,kt(t,l,e,n),l.child)}function Go(t,l,e,a,u){if(je(l),l.stateNode===null){var n=ua,i=e.contextType;typeof i=="object"&&i!==null&&(n=tl(i)),n=new e(a,n),l.memoizedState=n.state!==null&&n.state!==void 0?n.state:null,n.updater=sc,l.stateNode=n,n._reactInternals=l,n=l.stateNode,n.props=a,n.state=l.memoizedState,n.refs={},Xi(l),i=e.contextType,n.context=typeof i=="object"&&i!==null?tl(i):ua,n.state=l.memoizedState,i=e.getDerivedStateFromProps,typeof i=="function"&&(fc(l,e,i,a),n.state=l.memoizedState),typeof e.getDerivedStateFromProps=="function"||typeof n.getSnapshotBeforeUpdate=="function"||typeof n.UNSAFE_componentWillMount!="function"&&typeof n.componentWillMount!="function"||(i=n.state,typeof n.componentWillMount=="function"&&n.componentWillMount(),typeof n.UNSAFE_componentWillMount=="function"&&n.UNSAFE_componentWillMount(),i!==n.state&&sc.enqueueReplaceState(n,n.state,null),uu(l,a,n,u),au(),n.state=l.memoizedState),typeof n.componentDidMount=="function"&&(l.flags|=4194308),a=!0}else if(t===null){n=l.stateNode;var c=l.memoizedProps,f=Ye(e,c);n.props=f;var v=n.context,T=e.contextType;i=ua,typeof T=="object"&&T!==null&&(i=tl(T));var O=e.getDerivedStateFromProps;T=typeof O=="function"||typeof n.getSnapshotBeforeUpdate=="function",c=l.pendingProps!==c,T||typeof n.UNSAFE_componentWillReceiveProps!="function"&&typeof n.componentWillReceiveProps!="function"||(c||v!==i)&&Oo(l,n,a,i),te=!1;var g=l.memoizedState;n.state=g,uu(l,a,n,u),au(),v=l.memoizedState,c||g!==v||te?(typeof O=="function"&&(fc(l,e,O,a),v=l.memoizedState),(f=te||Mo(l,e,f,a,g,v,i))?(T||typeof n.UNSAFE_componentWillMount!="function"&&typeof n.componentWillMount!="function"||(typeof n.componentWillMount=="function"&&n.componentWillMount(),typeof n.UNSAFE_componentWillMount=="function"&&n.UNSAFE_componentWillMount()),typeof n.componentDidMount=="function"&&(l.flags|=4194308)):(typeof n.componentDidMount=="function"&&(l.flags|=4194308),l.memoizedProps=a,l.memoizedState=v),n.props=a,n.state=v,n.context=i,a=f):(typeof n.componentDidMount=="function"&&(l.flags|=4194308),a=!1)}else{n=l.stateNode,Qi(t,l),i=l.memoizedProps,T=Ye(e,i),n.props=T,O=l.pendingProps,g=n.context,v=e.contextType,f=ua,typeof v=="object"&&v!==null&&(f=tl(v)),c=e.getDerivedStateFromProps,(v=typeof c=="function"||typeof n.getSnapshotBeforeUpdate=="function")||typeof n.UNSAFE_componentWillReceiveProps!="function"&&typeof n.componentWillReceiveProps!="function"||(i!==O||g!==f)&&Oo(l,n,a,f),te=!1,g=l.memoizedState,n.state=g,uu(l,a,n,u),au();var S=l.memoizedState;i!==O||g!==S||te||t!==null&&t.dependencies!==null&&Iu(t.dependencies)?(typeof c=="function"&&(fc(l,e,c,a),S=l.memoizedState),(T=te||Mo(l,e,T,a,g,S,f)||t!==null&&t.dependencies!==null&&Iu(t.dependencies))?(v||typeof n.UNSAFE_componentWillUpdate!="function"&&typeof n.componentWillUpdate!="function"||(typeof n.componentWillUpdate=="function"&&n.componentWillUpdate(a,S,f),typeof n.UNSAFE_componentWillUpdate=="function"&&n.UNSAFE_componentWillUpdate(a,S,f)),typeof n.componentDidUpdate=="function"&&(l.flags|=4),typeof n.getSnapshotBeforeUpdate=="function"&&(l.flags|=1024)):(typeof n.componentDidUpdate!="function"||i===t.memoizedProps&&g===t.memoizedState||(l.flags|=4),typeof n.getSnapshotBeforeUpdate!="function"||i===t.memoizedProps&&g===t.memoizedState||(l.flags|=1024),l.memoizedProps=a,l.memoizedState=S),n.props=a,n.state=S,n.context=f,a=T):(typeof n.componentDidUpdate!="function"||i===t.memoizedProps&&g===t.memoizedState||(l.flags|=4),typeof n.getSnapshotBeforeUpdate!="function"||i===t.memoizedProps&&g===t.memoizedState||(l.flags|=1024),a=!1)}return n=a,Sn(t,l),a=(l.flags&128)!==0,n||a?(n=l.stateNode,e=a&&typeof e.getDerivedStateFromError!="function"?null:n.render(),l.flags|=1,t!==null&&a?(l.child=ma(l,t.child,null,u),l.child=ma(l,null,e,u)):kt(t,l,e,u),l.memoizedState=n.state,t=l.child):t=Vl(t,l,u),t}function Xo(t,l,e,a){return Wa(),l.flags|=256,kt(t,l,e,a),l.child}var dc={dehydrated:null,treeContext:null,retryLane:0,hydrationErrors:null};function hc(t){return{baseLanes:t,cachePool:Ds()}}function mc(t,l,e){return t=t!==null?t.childLanes&~e:0,l&&(t|=Ml),t}function Qo(t,l,e){var a=l.pendingProps,u=!1,n=(l.flags&128)!==0,i;if((i=n)||(i=t!==null&&t.memoizedState===null?!1:(Xt.current&2)!==0),i&&(u=!0,l.flags&=-129),i=(l.flags&32)!==0,l.flags&=-33,t===null){if(rt){if(u?ue(l):ne(),rt){var c=Rt,f;if(f=c){t:{for(f=c,c=Ul;f.nodeType!==8;){if(!c){c=null;break t}if(f=_l(f.nextSibling),f===null){c=null;break t}}c=f}c!==null?(l.memoizedState={dehydrated:c,treeContext:Re!==null?{id:Bl,overflow:Gl}:null,retryLane:536870912,hydrationErrors:null},f=rl(18,null,null,0),f.stateNode=c,f.return=l,l.child=f,al=l,Rt=null,f=!0):f=!1}f||xe(l)}if(c=l.memoizedState,c!==null&&(c=c.dehydrated,c!==null))return Fc(c)?l.lanes=32:l.lanes=536870912,null;Ll(l)}return c=a.children,a=a.fallback,u?(ne(),u=l.mode,c=bn({mode:"hidden",children:c},u),a=_e(a,u,e,null),c.return=l,a.return=l,c.sibling=a,l.child=c,u=l.child,u.memoizedState=hc(e),u.childLanes=mc(t,i,e),l.memoizedState=dc,a):(ue(l),vc(l,c))}if(f=t.memoizedState,f!==null&&(c=f.dehydrated,c!==null)){if(n)l.flags&256?(ue(l),l.flags&=-257,l=yc(t,l,e)):l.memoizedState!==null?(ne(),l.child=t.child,l.flags|=128,l=null):(ne(),u=a.fallback,c=l.mode,a=bn({mode:"visible",children:a.children},c),u=_e(u,c,e,null),u.flags|=2,a.return=l,u.return=l,a.sibling=u,l.child=a,ma(l,t.child,null,e),a=l.child,a.memoizedState=hc(e),a.childLanes=mc(t,i,e),l.memoizedState=dc,l=u);else if(ue(l),Fc(c)){if(i=c.nextSibling&&c.nextSibling.dataset,i)var v=i.dgst;i=v,a=Error(y(419)),a.stack="",a.digest=i,$a({value:a,source:null,stack:null}),l=yc(t,l,e)}else if(Vt||Fa(t,l,e,!1),i=(e&t.childLanes)!==0,Vt||i){if(i=Tt,i!==null&&(a=e&-e,a=(a&42)!==0?1:In(a),a=(a&(i.suspendedLanes|e))!==0?0:a,a!==0&&a!==f.retryLane))throw f.retryLane=a,aa(t,a),yl(i,t,a),xo;c.data==="$?"||jc(),l=yc(t,l,e)}else c.data==="$?"?(l.flags|=192,l.child=t.child,l=null):(t=f.treeContext,Rt=_l(c.nextSibling),al=l,rt=!0,Ne=null,Ul=!1,t!==null&&(Tl[El++]=Bl,Tl[El++]=Gl,Tl[El++]=Re,Bl=t.id,Gl=t.overflow,Re=l),l=vc(l,a.children),l.flags|=4096);return l}return u?(ne(),u=a.fallback,c=l.mode,f=t.child,v=f.sibling,a=Yl(f,{mode:"hidden",children:a.children}),a.subtreeFlags=f.subtreeFlags&65011712,v!==null?u=Yl(v,u):(u=_e(u,c,e,null),u.flags|=2),u.return=l,a.return=l,a.sibling=u,l.child=a,a=u,u=l.child,c=t.child.memoizedState,c===null?c=hc(e):(f=c.cachePool,f!==null?(v=Gt._currentValue,f=f.parent!==v?{parent:v,pool:v}:f):f=Ds(),c={baseLanes:c.baseLanes|e,cachePool:f}),u.memoizedState=c,u.childLanes=mc(t,i,e),l.memoizedState=dc,a):(ue(l),e=t.child,t=e.sibling,e=Yl(e,{mode:"visible",children:a.children}),e.return=l,e.sibling=null,t!==null&&(i=l.deletions,i===null?(l.deletions=[t],l.flags|=16):i.push(t)),l.child=e,l.memoizedState=null,e)}function vc(t,l){return l=bn({mode:"visible",children:l},t.mode),l.return=t,t.child=l}function bn(t,l){return t=rl(22,t,null,l),t.lanes=0,t.stateNode={_visibility:1,_pendingMarkers:null,_retryCache:null,_transitions:null},t}function yc(t,l,e){return ma(l,t.child,null,e),t=vc(l,l.pendingProps.children),t.flags|=2,l.memoizedState=null,t}function Zo(t,l,e){t.lanes|=l;var a=t.alternate;a!==null&&(a.lanes|=l),ji(t.return,l,e)}function gc(t,l,e,a,u){var n=t.memoizedState;n===null?t.memoizedState={isBackwards:l,rendering:null,renderingStartTime:0,last:a,tail:e,tailMode:u}:(n.isBackwards=l,n.rendering=null,n.renderingStartTime=0,n.last=a,n.tail=e,n.tailMode=u)}function Lo(t,l,e){var a=l.pendingProps,u=a.revealOrder,n=a.tail;if(kt(t,l,a.children,e),a=Xt.current,(a&2)!==0)a=a&1|2,l.flags|=128;else{if(t!==null&&(t.flags&128)!==0)t:for(t=l.child;t!==null;){if(t.tag===13)t.memoizedState!==null&&Zo(t,e,l);else if(t.tag===19)Zo(t,e,l);else if(t.child!==null){t.child.return=t,t=t.child;continue}if(t===l)break t;for(;t.sibling===null;){if(t.return===null||t.return===l)break t;t=t.return}t.sibling.return=t.return,t=t.sibling}a&=1}switch(j(Xt,a),u){case"forwards":for(e=l.child,u=null;e!==null;)t=e.alternate,t!==null&&vn(t)===null&&(u=e),e=e.sibling;e=u,e===null?(u=l.child,l.child=null):(u=e.sibling,e.sibling=null),gc(l,!1,u,e,n);break;case"backwards":for(e=null,u=l.child,l.child=null;u!==null;){if(t=u.alternate,t!==null&&vn(t)===null){l.child=u;break}t=u.sibling,u.sibling=e,e=u,u=t}gc(l,!0,e,null,n);break;case"together":gc(l,!1,null,null,void 0);break;default:l.memoizedState=null}return l.child}function Vl(t,l,e){if(t!==null&&(l.dependencies=t.dependencies),oe|=l.lanes,(e&l.childLanes)===0)if(t!==null){if(Fa(t,l,e,!1),(e&l.childLanes)===0)return null}else return null;if(t!==null&&l.child!==t.child)throw Error(y(153));if(l.child!==null){for(t=l.child,e=Yl(t,t.pendingProps),l.child=e,e.return=l;t.sibling!==null;)t=t.sibling,e=e.sibling=Yl(t,t.pendingProps),e.return=l;e.sibling=null}return l.child}function Sc(t,l){return(t.lanes&l)!==0?!0:(t=t.dependencies,!!(t!==null&&Iu(t)))}function Bh(t,l,e){switch(l.tag){case 3:pt(l,l.stateNode.containerInfo),Pl(l,Gt,t.memoizedState.cache),Wa();break;case 27:case 5:Ra(l);break;case 4:pt(l,l.stateNode.containerInfo);break;case 10:Pl(l,l.type,l.memoizedProps.value);break;case 13:var a=l.memoizedState;if(a!==null)return a.dehydrated!==null?(ue(l),l.flags|=128,null):(e&l.child.childLanes)!==0?Qo(t,l,e):(ue(l),t=Vl(t,l,e),t!==null?t.sibling:null);ue(l);break;case 19:var u=(t.flags&128)!==0;if(a=(e&l.childLanes)!==0,a||(Fa(t,l,e,!1),a=(e&l.childLanes)!==0),u){if(a)return Lo(t,l,e);l.flags|=128}if(u=l.memoizedState,u!==null&&(u.rendering=null,u.tail=null,u.lastEffect=null),j(Xt,Xt.current),a)break;return null;case 22:case 23:return l.lanes=0,qo(t,l,e);case 24:Pl(l,Gt,t.memoizedState.cache)}return Vl(t,l,e)}function Vo(t,l,e){if(t!==null)if(t.memoizedProps!==l.pendingProps)Vt=!0;else{if(!Sc(t,e)&&(l.flags&128)===0)return Vt=!1,Bh(t,l,e);Vt=(t.flags&131072)!==0}else Vt=!1,rt&&(l.flags&1048576)!==0&&bs(l,Fu,l.index);switch(l.lanes=0,l.tag){case 16:t:{t=l.pendingProps;var a=l.elementType,u=a._init;if(a=u(a._payload),l.type=a,typeof a=="function")zi(a)?(t=Ye(a,t),l.tag=1,l=Go(null,l,a,t,e)):(l.tag=0,l=rc(null,l,a,t,e));else{if(a!=null){if(u=a.$$typeof,u===Zt){l.tag=11,l=Ho(null,l,a,t,e);break t}else if(u===Et){l.tag=14,l=jo(null,l,a,t,e);break t}}throw l=_(a)||a,Error(y(306,l,""))}}return l;case 0:return rc(t,l,l.type,l.pendingProps,e);case 1:return a=l.type,u=Ye(a,l.pendingProps),Go(t,l,a,u,e);case 3:t:{if(pt(l,l.stateNode.containerInfo),t===null)throw Error(y(387));a=l.pendingProps;var n=l.memoizedState;u=n.element,Qi(t,l),uu(l,a,null,e);var i=l.memoizedState;if(a=i.cache,Pl(l,Gt,a),a!==n.cache&&Ci(l,[Gt],e,!0),au(),a=i.element,n.isDehydrated)if(n={element:a,isDehydrated:!1,cache:i.cache},l.updateQueue.baseState=n,l.memoizedState=n,l.flags&256){l=Xo(t,l,a,e);break t}else if(a!==u){u=bl(Error(y(424)),l),$a(u),l=Xo(t,l,a,e);break t}else{switch(t=l.stateNode.containerInfo,t.nodeType){case 9:t=t.body;break;default:t=t.nodeName==="HTML"?t.ownerDocument.body:t}for(Rt=_l(t.firstChild),al=l,rt=!0,Ne=null,Ul=!0,e=Eo(l,null,a,e),l.child=e;e;)e.flags=e.flags&-3|4096,e=e.sibling}else{if(Wa(),a===u){l=Vl(t,l,e);break t}kt(t,l,a,e)}l=l.child}return l;case 26:return Sn(t,l),t===null?(e=kr(l.type,null,l.pendingProps,null))?l.memoizedState=e:rt||(e=l.type,t=l.pendingProps,a=Hn(J.current).createElement(e),a[Pt]=l,a[nl]=t,$t(a,e,t),Lt(a),l.stateNode=a):l.memoizedState=kr(l.type,t.memoizedProps,l.pendingProps,t.memoizedState),null;case 27:return Ra(l),t===null&&rt&&(a=l.stateNode=Kr(l.type,l.pendingProps,J.current),al=l,Ul=!0,u=Rt,me(l.type)?(Ic=u,Rt=_l(a.firstChild)):Rt=u),kt(t,l,l.pendingProps.children,e),Sn(t,l),t===null&&(l.flags|=4194304),l.child;case 5:return t===null&&rt&&((u=a=Rt)&&(a=dm(a,l.type,l.pendingProps,Ul),a!==null?(l.stateNode=a,al=l,Rt=_l(a.firstChild),Ul=!1,u=!0):u=!1),u||xe(l)),Ra(l),u=l.type,n=l.pendingProps,i=t!==null?t.memoizedProps:null,a=n.children,kc(u,n)?a=null:i!==null&&kc(u,i)&&(l.flags|=32),l.memoizedState!==null&&(u=Ji(t,l,Uh,null,null,e),Du._currentValue=u),Sn(t,l),kt(t,l,a,e),l.child;case 6:return t===null&&rt&&((t=e=Rt)&&(e=hm(e,l.pendingProps,Ul),e!==null?(l.stateNode=e,al=l,Rt=null,t=!0):t=!1),t||xe(l)),null;case 13:return Qo(t,l,e);case 4:return pt(l,l.stateNode.containerInfo),a=l.pendingProps,t===null?l.child=ma(l,null,a,e):kt(t,l,a,e),l.child;case 11:return Ho(t,l,l.type,l.pendingProps,e);case 7:return kt(t,l,l.pendingProps,e),l.child;case 8:return kt(t,l,l.pendingProps.children,e),l.child;case 12:return kt(t,l,l.pendingProps.children,e),l.child;case 10:return a=l.pendingProps,Pl(l,l.type,a.value),kt(t,l,a.children,e),l.child;case 9:return u=l.type._context,a=l.pendingProps.children,je(l),u=tl(u),a=a(u),l.flags|=1,kt(t,l,a,e),l.child;case 14:return jo(t,l,l.type,l.pendingProps,e);case 15:return Co(t,l,l.type,l.pendingProps,e);case 19:return Lo(t,l,e);case 31:return a=l.pendingProps,e=l.mode,a={mode:a.mode,children:a.children},t===null?(e=bn(a,e),e.ref=l.ref,l.child=e,e.return=l,l=e):(e=Yl(t.child,a),e.ref=l.ref,l.child=e,e.return=l,l=e),l;case 22:return qo(t,l,e);case 24:return je(l),a=tl(Gt),t===null?(u=Bi(),u===null&&(u=Tt,n=qi(),u.pooledCache=n,n.refCount++,n!==null&&(u.pooledCacheLanes|=e),u=n),l.memoizedState={parent:a,cache:u},Xi(l),Pl(l,Gt,u)):((t.lanes&e)!==0&&(Qi(t,l),uu(l,null,null,e),au()),u=t.memoizedState,n=l.memoizedState,u.parent!==a?(u={parent:a,cache:a},l.memoizedState=u,l.lanes===0&&(l.memoizedState=l.updateQueue.baseState=u),Pl(l,Gt,a)):(a=n.cache,Pl(l,Gt,a),a!==u.cache&&Ci(l,[Gt],e,!0))),kt(t,l,l.pendingProps.children,e),l.child;case 29:throw l.pendingProps}throw Error(y(156,l.tag))}function Kl(t){t.flags|=4}function Ko(t,l){if(l.type!=="stylesheet"||(l.state.loading&4)!==0)t.flags&=-16777217;else if(t.flags|=16777216,!Pr(l)){if(l=Al.current,l!==null&&((ct&4194048)===ct?Nl!==null:(ct&62914560)!==ct&&(ct&536870912)===0||l!==Nl))throw lu=Gi,zs;t.flags|=8192}}function pn(t,l){l!==null&&(t.flags|=4),t.flags&16384&&(l=t.tag!==22?Ef():536870912,t.lanes|=l,Sa|=l)}function ru(t,l){if(!rt)switch(t.tailMode){case"hidden":l=t.tail;for(var e=null;l!==null;)l.alternate!==null&&(e=l),l=l.sibling;e===null?t.tail=null:e.sibling=null;break;case"collapsed":e=t.tail;for(var a=null;e!==null;)e.alternate!==null&&(a=e),e=e.sibling;a===null?l||t.tail===null?t.tail=null:t.tail.sibling=null:a.sibling=null}}function Dt(t){var l=t.alternate!==null&&t.alternate.child===t.child,e=0,a=0;if(l)for(var u=t.child;u!==null;)e|=u.lanes|u.childLanes,a|=u.subtreeFlags&65011712,a|=u.flags&65011712,u.return=t,u=u.sibling;else for(u=t.child;u!==null;)e|=u.lanes|u.childLanes,a|=u.subtreeFlags,a|=u.flags,u.return=t,u=u.sibling;return t.subtreeFlags|=a,t.childLanes=e,l}function Gh(t,l,e){var a=l.pendingProps;switch(Ni(l),l.tag){case 31:case 16:case 15:case 0:case 11:case 7:case 8:case 12:case 9:case 14:return Dt(l),null;case 1:return Dt(l),null;case 3:return e=l.stateNode,a=null,t!==null&&(a=t.memoizedState.cache),l.memoizedState.cache!==a&&(l.flags|=2048),Ql(Gt),Rl(),e.pendingContext&&(e.context=e.pendingContext,e.pendingContext=null),(t===null||t.child===null)&&(ka(l)?Kl(l):t===null||t.memoizedState.isDehydrated&&(l.flags&256)===0||(l.flags|=1024,Es())),Dt(l),null;case 26:return e=l.memoizedState,t===null?(Kl(l),e!==null?(Dt(l),Ko(l,e)):(Dt(l),l.flags&=-16777217)):e?e!==t.memoizedState?(Kl(l),Dt(l),Ko(l,e)):(Dt(l),l.flags&=-16777217):(t.memoizedProps!==a&&Kl(l),Dt(l),l.flags&=-16777217),null;case 27:$l(l),e=J.current;var u=l.type;if(t!==null&&l.stateNode!=null)t.memoizedProps!==a&&Kl(l);else{if(!a){if(l.stateNode===null)throw Error(y(166));return Dt(l),null}t=L.current,ka(l)?ps(l):(t=Kr(u,a,e),l.stateNode=t,Kl(l))}return Dt(l),null;case 5:if($l(l),e=l.type,t!==null&&l.stateNode!=null)t.memoizedProps!==a&&Kl(l);else{if(!a){if(l.stateNode===null)throw Error(y(166));return Dt(l),null}if(t=L.current,ka(l))ps(l);else{switch(u=Hn(J.current),t){case 1:t=u.createElementNS("http://www.w3.org/2000/svg",e);break;case 2:t=u.createElementNS("http://www.w3.org/1998/Math/MathML",e);break;default:switch(e){case"svg":t=u.createElementNS("http://www.w3.org/2000/svg",e);break;case"math":t=u.createElementNS("http://www.w3.org/1998/Math/MathML",e);break;case"script":t=u.createElement("div"),t.innerHTML="<script><\/script>",t=t.removeChild(t.firstChild);break;case"select":t=typeof a.is=="string"?u.createElement("select",{is:a.is}):u.createElement("select"),a.multiple?t.multiple=!0:a.size&&(t.size=a.size);break;default:t=typeof a.is=="string"?u.createElement(e,{is:a.is}):u.createElement(e)}}t[Pt]=l,t[nl]=a;t:for(u=l.child;u!==null;){if(u.tag===5||u.tag===6)t.appendChild(u.stateNode);else if(u.tag!==4&&u.tag!==27&&u.child!==null){u.child.return=u,u=u.child;continue}if(u===l)break t;for(;u.sibling===null;){if(u.return===null||u.return===l)break t;u=u.return}u.sibling.return=u.return,u=u.sibling}l.stateNode=t;t:switch($t(t,e,a),e){case"button":case"input":case"select":case"textarea":t=!!a.autoFocus;break t;case"img":t=!0;break t;default:t=!1}t&&Kl(l)}}return Dt(l),l.flags&=-16777217,null;case 6:if(t&&l.stateNode!=null)t.memoizedProps!==a&&Kl(l);else{if(typeof a!="string"&&l.stateNode===null)throw Error(y(166));if(t=J.current,ka(l)){if(t=l.stateNode,e=l.memoizedProps,a=null,u=al,u!==null)switch(u.tag){case 27:case 5:a=u.memoizedProps}t[Pt]=l,t=!!(t.nodeValue===e||a!==null&&a.suppressHydrationWarning===!0||Br(t.nodeValue,e)),t||xe(l)}else t=Hn(t).createTextNode(a),t[Pt]=l,l.stateNode=t}return Dt(l),null;case 13:if(a=l.memoizedState,t===null||t.memoizedState!==null&&t.memoizedState.dehydrated!==null){if(u=ka(l),a!==null&&a.dehydrated!==null){if(t===null){if(!u)throw Error(y(318));if(u=l.memoizedState,u=u!==null?u.dehydrated:null,!u)throw Error(y(317));u[Pt]=l}else Wa(),(l.flags&128)===0&&(l.memoizedState=null),l.flags|=4;Dt(l),u=!1}else u=Es(),t!==null&&t.memoizedState!==null&&(t.memoizedState.hydrationErrors=u),u=!0;if(!u)return l.flags&256?(Ll(l),l):(Ll(l),null)}if(Ll(l),(l.flags&128)!==0)return l.lanes=e,l;if(e=a!==null,t=t!==null&&t.memoizedState!==null,e){a=l.child,u=null,a.alternate!==null&&a.alternate.memoizedState!==null&&a.alternate.memoizedState.cachePool!==null&&(u=a.alternate.memoizedState.cachePool.pool);var n=null;a.memoizedState!==null&&a.memoizedState.cachePool!==null&&(n=a.memoizedState.cachePool.pool),n!==u&&(a.flags|=2048)}return e!==t&&e&&(l.child.flags|=8192),pn(l,l.updateQueue),Dt(l),null;case 4:return Rl(),t===null&&Lc(l.stateNode.containerInfo),Dt(l),null;case 10:return Ql(l.type),Dt(l),null;case 19:if(Y(Xt),u=l.memoizedState,u===null)return Dt(l),null;if(a=(l.flags&128)!==0,n=u.rendering,n===null)if(a)ru(u,!1);else{if(Ut!==0||t!==null&&(t.flags&128)!==0)for(t=l.child;t!==null;){if(n=vn(t),n!==null){for(l.flags|=128,ru(u,!1),t=n.updateQueue,l.updateQueue=t,pn(l,t),l.subtreeFlags=0,t=e,e=l.child;e!==null;)Ss(e,t),e=e.sibling;return j(Xt,Xt.current&1|2),l.child}t=t.sibling}u.tail!==null&&ul()>An&&(l.flags|=128,a=!0,ru(u,!1),l.lanes=4194304)}else{if(!a)if(t=vn(n),t!==null){if(l.flags|=128,a=!0,t=t.updateQueue,l.updateQueue=t,pn(l,t),ru(u,!0),u.tail===null&&u.tailMode==="hidden"&&!n.alternate&&!rt)return Dt(l),null}else 2*ul()-u.renderingStartTime>An&&e!==536870912&&(l.flags|=128,a=!0,ru(u,!1),l.lanes=4194304);u.isBackwards?(n.sibling=l.child,l.child=n):(t=u.last,t!==null?t.sibling=n:l.child=n,u.last=n)}return u.tail!==null?(l=u.tail,u.rendering=l,u.tail=l.sibling,u.renderingStartTime=ul(),l.sibling=null,t=Xt.current,j(Xt,a?t&1|2:t&1),l):(Dt(l),null);case 22:case 23:return Ll(l),Ki(),a=l.memoizedState!==null,t!==null?t.memoizedState!==null!==a&&(l.flags|=8192):a&&(l.flags|=8192),a?(e&536870912)!==0&&(l.flags&128)===0&&(Dt(l),l.subtreeFlags&6&&(l.flags|=8192)):Dt(l),e=l.updateQueue,e!==null&&pn(l,e.retryQueue),e=null,t!==null&&t.memoizedState!==null&&t.memoizedState.cachePool!==null&&(e=t.memoizedState.cachePool.pool),a=null,l.memoizedState!==null&&l.memoizedState.cachePool!==null&&(a=l.memoizedState.cachePool.pool),a!==e&&(l.flags|=2048),t!==null&&Y(Ce),null;case 24:return e=null,t!==null&&(e=t.memoizedState.cache),l.memoizedState.cache!==e&&(l.flags|=2048),Ql(Gt),Dt(l),null;case 25:return null;case 30:return null}throw Error(y(156,l.tag))}function Xh(t,l){switch(Ni(l),l.tag){case 1:return t=l.flags,t&65536?(l.flags=t&-65537|128,l):null;case 3:return Ql(Gt),Rl(),t=l.flags,(t&65536)!==0&&(t&128)===0?(l.flags=t&-65537|128,l):null;case 26:case 27:case 5:return $l(l),null;case 13:if(Ll(l),t=l.memoizedState,t!==null&&t.dehydrated!==null){if(l.alternate===null)throw Error(y(340));Wa()}return t=l.flags,t&65536?(l.flags=t&-65537|128,l):null;case 19:return Y(Xt),null;case 4:return Rl(),null;case 10:return Ql(l.type),null;case 22:case 23:return Ll(l),Ki(),t!==null&&Y(Ce),t=l.flags,t&65536?(l.flags=t&-65537|128,l):null;case 24:return Ql(Gt),null;case 25:return null;default:return null}}function wo(t,l){switch(Ni(l),l.tag){case 3:Ql(Gt),Rl();break;case 26:case 27:case 5:$l(l);break;case 4:Rl();break;case 13:Ll(l);break;case 19:Y(Xt);break;case 10:Ql(l.type);break;case 22:case 23:Ll(l),Ki(),t!==null&&Y(Ce);break;case 24:Ql(Gt)}}function du(t,l){try{var e=l.updateQueue,a=e!==null?e.lastEffect:null;if(a!==null){var u=a.next;e=u;do{if((e.tag&t)===t){a=void 0;var n=e.create,i=e.inst;a=n(),i.destroy=a}e=e.next}while(e!==u)}}catch(c){bt(l,l.return,c)}}function ie(t,l,e){try{var a=l.updateQueue,u=a!==null?a.lastEffect:null;if(u!==null){var n=u.next;a=n;do{if((a.tag&t)===t){var i=a.inst,c=i.destroy;if(c!==void 0){i.destroy=void 0,u=l;var f=e,v=c;try{v()}catch(T){bt(u,f,T)}}}a=a.next}while(a!==n)}}catch(T){bt(l,l.return,T)}}function Jo(t){var l=t.updateQueue;if(l!==null){var e=t.stateNode;try{Hs(l,e)}catch(a){bt(t,t.return,a)}}}function ko(t,l,e){e.props=Ye(t.type,t.memoizedProps),e.state=t.memoizedState;try{e.componentWillUnmount()}catch(a){bt(t,l,a)}}function hu(t,l){try{var e=t.ref;if(e!==null){switch(t.tag){case 26:case 27:case 5:var a=t.stateNode;break;case 30:a=t.stateNode;break;default:a=t.stateNode}typeof e=="function"?t.refCleanup=e(a):e.current=a}}catch(u){bt(t,l,u)}}function xl(t,l){var e=t.ref,a=t.refCleanup;if(e!==null)if(typeof a=="function")try{a()}catch(u){bt(t,l,u)}finally{t.refCleanup=null,t=t.alternate,t!=null&&(t.refCleanup=null)}else if(typeof e=="function")try{e(null)}catch(u){bt(t,l,u)}else e.current=null}function Wo(t){var l=t.type,e=t.memoizedProps,a=t.stateNode;try{t:switch(l){case"button":case"input":case"select":case"textarea":e.autoFocus&&a.focus();break t;case"img":e.src?a.src=e.src:e.srcSet&&(a.srcset=e.srcSet)}}catch(u){bt(t,t.return,u)}}function bc(t,l,e){try{var a=t.stateNode;cm(a,t.type,e,l),a[nl]=l}catch(u){bt(t,t.return,u)}}function $o(t){return t.tag===5||t.tag===3||t.tag===26||t.tag===27&&me(t.type)||t.tag===4}function pc(t){t:for(;;){for(;t.sibling===null;){if(t.return===null||$o(t.return))return null;t=t.return}for(t.sibling.return=t.return,t=t.sibling;t.tag!==5&&t.tag!==6&&t.tag!==18;){if(t.tag===27&&me(t.type)||t.flags&2||t.child===null||t.tag===4)continue t;t.child.return=t,t=t.child}if(!(t.flags&2))return t.stateNode}}function Tc(t,l,e){var a=t.tag;if(a===5||a===6)t=t.stateNode,l?(e.nodeType===9?e.body:e.nodeName==="HTML"?e.ownerDocument.body:e).insertBefore(t,l):(l=e.nodeType===9?e.body:e.nodeName==="HTML"?e.ownerDocument.body:e,l.appendChild(t),e=e._reactRootContainer,e!=null||l.onclick!==null||(l.onclick=xn));else if(a!==4&&(a===27&&me(t.type)&&(e=t.stateNode,l=null),t=t.child,t!==null))for(Tc(t,l,e),t=t.sibling;t!==null;)Tc(t,l,e),t=t.sibling}function Tn(t,l,e){var a=t.tag;if(a===5||a===6)t=t.stateNode,l?e.insertBefore(t,l):e.appendChild(t);else if(a!==4&&(a===27&&me(t.type)&&(e=t.stateNode),t=t.child,t!==null))for(Tn(t,l,e),t=t.sibling;t!==null;)Tn(t,l,e),t=t.sibling}function Fo(t){var l=t.stateNode,e=t.memoizedProps;try{for(var a=t.type,u=l.attributes;u.length;)l.removeAttributeNode(u[0]);$t(l,a,e),l[Pt]=t,l[nl]=e}catch(n){bt(t,t.return,n)}}var wl=!1,Ct=!1,Ec=!1,Io=typeof WeakSet=="function"?WeakSet:Set,Kt=null;function Qh(t,l){if(t=t.containerInfo,wc=Gn,t=fs(t),pi(t)){if("selectionStart"in t)var e={start:t.selectionStart,end:t.selectionEnd};else t:{e=(e=t.ownerDocument)&&e.defaultView||window;var a=e.getSelection&&e.getSelection();if(a&&a.rangeCount!==0){e=a.anchorNode;var u=a.anchorOffset,n=a.focusNode;a=a.focusOffset;try{e.nodeType,n.nodeType}catch{e=null;break t}var i=0,c=-1,f=-1,v=0,T=0,O=t,g=null;l:for(;;){for(var S;O!==e||u!==0&&O.nodeType!==3||(c=i+u),O!==n||a!==0&&O.nodeType!==3||(f=i+a),O.nodeType===3&&(i+=O.nodeValue.length),(S=O.firstChild)!==null;)g=O,O=S;for(;;){if(O===t)break l;if(g===e&&++v===u&&(c=i),g===n&&++T===a&&(f=i),(S=O.nextSibling)!==null)break;O=g,g=O.parentNode}O=S}e=c===-1||f===-1?null:{start:c,end:f}}else e=null}e=e||{start:0,end:0}}else e=null;for(Jc={focusedElem:t,selectionRange:e},Gn=!1,Kt=l;Kt!==null;)if(l=Kt,t=l.child,(l.subtreeFlags&1024)!==0&&t!==null)t.return=l,Kt=t;else for(;Kt!==null;){switch(l=Kt,n=l.alternate,t=l.flags,l.tag){case 0:break;case 11:case 15:break;case 1:if((t&1024)!==0&&n!==null){t=void 0,e=l,u=n.memoizedProps,n=n.memoizedState,a=e.stateNode;try{var k=Ye(e.type,u,e.elementType===e.type);t=a.getSnapshotBeforeUpdate(k,n),a.__reactInternalSnapshotBeforeUpdate=t}catch(K){bt(e,e.return,K)}}break;case 3:if((t&1024)!==0){if(t=l.stateNode.containerInfo,e=t.nodeType,e===9)$c(t);else if(e===1)switch(t.nodeName){case"HEAD":case"HTML":case"BODY":$c(t);break;default:t.textContent=""}}break;case 5:case 26:case 27:case 6:case 4:case 17:break;default:if((t&1024)!==0)throw Error(y(163))}if(t=l.sibling,t!==null){t.return=l.return,Kt=t;break}Kt=l.return}}function Po(t,l,e){var a=e.flags;switch(e.tag){case 0:case 11:case 15:ce(t,e),a&4&&du(5,e);break;case 1:if(ce(t,e),a&4)if(t=e.stateNode,l===null)try{t.componentDidMount()}catch(i){bt(e,e.return,i)}else{var u=Ye(e.type,l.memoizedProps);l=l.memoizedState;try{t.componentDidUpdate(u,l,t.__reactInternalSnapshotBeforeUpdate)}catch(i){bt(e,e.return,i)}}a&64&&Jo(e),a&512&&hu(e,e.return);break;case 3:if(ce(t,e),a&64&&(t=e.updateQueue,t!==null)){if(l=null,e.child!==null)switch(e.child.tag){case 27:case 5:l=e.child.stateNode;break;case 1:l=e.child.stateNode}try{Hs(t,l)}catch(i){bt(e,e.return,i)}}break;case 27:l===null&&a&4&&Fo(e);case 26:case 5:ce(t,e),l===null&&a&4&&Wo(e),a&512&&hu(e,e.return);break;case 12:ce(t,e);break;case 13:ce(t,e),a&4&&er(t,e),a&64&&(t=e.memoizedState,t!==null&&(t=t.dehydrated,t!==null&&(e=$h.bind(null,e),mm(t,e))));break;case 22:if(a=e.memoizedState!==null||wl,!a){l=l!==null&&l.memoizedState!==null||Ct,u=wl;var n=Ct;wl=a,(Ct=l)&&!n?fe(t,e,(e.subtreeFlags&8772)!==0):ce(t,e),wl=u,Ct=n}break;case 30:break;default:ce(t,e)}}function tr(t){var l=t.alternate;l!==null&&(t.alternate=null,tr(l)),t.child=null,t.deletions=null,t.sibling=null,t.tag===5&&(l=t.stateNode,l!==null&&li(l)),t.stateNode=null,t.return=null,t.dependencies=null,t.memoizedProps=null,t.memoizedState=null,t.pendingProps=null,t.stateNode=null,t.updateQueue=null}var Ot=null,fl=!1;function Jl(t,l,e){for(e=e.child;e!==null;)lr(t,l,e),e=e.sibling}function lr(t,l,e){if(h&&typeof h.onCommitFiberUnmount=="function")try{h.onCommitFiberUnmount(Te,e)}catch{}switch(e.tag){case 26:Ct||xl(e,l),Jl(t,l,e),e.memoizedState?e.memoizedState.count--:e.stateNode&&(e=e.stateNode,e.parentNode.removeChild(e));break;case 27:Ct||xl(e,l);var a=Ot,u=fl;me(e.type)&&(Ot=e.stateNode,fl=!1),Jl(t,l,e),Eu(e.stateNode),Ot=a,fl=u;break;case 5:Ct||xl(e,l);case 6:if(a=Ot,u=fl,Ot=null,Jl(t,l,e),Ot=a,fl=u,Ot!==null)if(fl)try{(Ot.nodeType===9?Ot.body:Ot.nodeName==="HTML"?Ot.ownerDocument.body:Ot).removeChild(e.stateNode)}catch(n){bt(e,l,n)}else try{Ot.removeChild(e.stateNode)}catch(n){bt(e,l,n)}break;case 18:Ot!==null&&(fl?(t=Ot,Lr(t.nodeType===9?t.body:t.nodeName==="HTML"?t.ownerDocument.body:t,e.stateNode),Uu(t)):Lr(Ot,e.stateNode));break;case 4:a=Ot,u=fl,Ot=e.stateNode.containerInfo,fl=!0,Jl(t,l,e),Ot=a,fl=u;break;case 0:case 11:case 14:case 15:Ct||ie(2,e,l),Ct||ie(4,e,l),Jl(t,l,e);break;case 1:Ct||(xl(e,l),a=e.stateNode,typeof a.componentWillUnmount=="function"&&ko(e,l,a)),Jl(t,l,e);break;case 21:Jl(t,l,e);break;case 22:Ct=(a=Ct)||e.memoizedState!==null,Jl(t,l,e),Ct=a;break;default:Jl(t,l,e)}}function er(t,l){if(l.memoizedState===null&&(t=l.alternate,t!==null&&(t=t.memoizedState,t!==null&&(t=t.dehydrated,t!==null))))try{Uu(t)}catch(e){bt(l,l.return,e)}}function Zh(t){switch(t.tag){case 13:case 19:var l=t.stateNode;return l===null&&(l=t.stateNode=new Io),l;case 22:return t=t.stateNode,l=t._retryCache,l===null&&(l=t._retryCache=new Io),l;default:throw Error(y(435,t.tag))}}function Ac(t,l){var e=Zh(t);l.forEach(function(a){var u=Fh.bind(null,t,a);e.has(a)||(e.add(a),a.then(u,u))})}function dl(t,l){var e=l.deletions;if(e!==null)for(var a=0;a<e.length;a++){var u=e[a],n=t,i=l,c=i;t:for(;c!==null;){switch(c.tag){case 27:if(me(c.type)){Ot=c.stateNode,fl=!1;break t}break;case 5:Ot=c.stateNode,fl=!1;break t;case 3:case 4:Ot=c.stateNode.containerInfo,fl=!0;break t}c=c.return}if(Ot===null)throw Error(y(160));lr(n,i,u),Ot=null,fl=!1,n=u.alternate,n!==null&&(n.return=null),u.return=null}if(l.subtreeFlags&13878)for(l=l.child;l!==null;)ar(l,t),l=l.sibling}var zl=null;function ar(t,l){var e=t.alternate,a=t.flags;switch(t.tag){case 0:case 11:case 14:case 15:dl(l,t),hl(t),a&4&&(ie(3,t,t.return),du(3,t),ie(5,t,t.return));break;case 1:dl(l,t),hl(t),a&512&&(Ct||e===null||xl(e,e.return)),a&64&&wl&&(t=t.updateQueue,t!==null&&(a=t.callbacks,a!==null&&(e=t.shared.hiddenCallbacks,t.shared.hiddenCallbacks=e===null?a:e.concat(a))));break;case 26:var u=zl;if(dl(l,t),hl(t),a&512&&(Ct||e===null||xl(e,e.return)),a&4){var n=e!==null?e.memoizedState:null;if(a=t.memoizedState,e===null)if(a===null)if(t.stateNode===null){t:{a=t.type,e=t.memoizedProps,u=u.ownerDocument||u;l:switch(a){case"title":n=u.getElementsByTagName("title")[0],(!n||n[Ya]||n[Pt]||n.namespaceURI==="http://www.w3.org/2000/svg"||n.hasAttribute("itemprop"))&&(n=u.createElement(a),u.head.insertBefore(n,u.querySelector("head > title"))),$t(n,a,e),n[Pt]=t,Lt(n),a=n;break t;case"link":var i=Fr("link","href",u).get(a+(e.href||""));if(i){for(var c=0;c<i.length;c++)if(n=i[c],n.getAttribute("href")===(e.href==null||e.href===""?null:e.href)&&n.getAttribute("rel")===(e.rel==null?null:e.rel)&&n.getAttribute("title")===(e.title==null?null:e.title)&&n.getAttribute("crossorigin")===(e.crossOrigin==null?null:e.crossOrigin)){i.splice(c,1);break l}}n=u.createElement(a),$t(n,a,e),u.head.appendChild(n);break;case"meta":if(i=Fr("meta","content",u).get(a+(e.content||""))){for(c=0;c<i.length;c++)if(n=i[c],n.getAttribute("content")===(e.content==null?null:""+e.content)&&n.getAttribute("name")===(e.name==null?null:e.name)&&n.getAttribute("property")===(e.property==null?null:e.property)&&n.getAttribute("http-equiv")===(e.httpEquiv==null?null:e.httpEquiv)&&n.getAttribute("charset")===(e.charSet==null?null:e.charSet)){i.splice(c,1);break l}}n=u.createElement(a),$t(n,a,e),u.head.appendChild(n);break;default:throw Error(y(468,a))}n[Pt]=t,Lt(n),a=n}t.stateNode=a}else Ir(u,t.type,t.stateNode);else t.stateNode=$r(u,a,t.memoizedProps);else n!==a?(n===null?e.stateNode!==null&&(e=e.stateNode,e.parentNode.removeChild(e)):n.count--,a===null?Ir(u,t.type,t.stateNode):$r(u,a,t.memoizedProps)):a===null&&t.stateNode!==null&&bc(t,t.memoizedProps,e.memoizedProps)}break;case 27:dl(l,t),hl(t),a&512&&(Ct||e===null||xl(e,e.return)),e!==null&&a&4&&bc(t,t.memoizedProps,e.memoizedProps);break;case 5:if(dl(l,t),hl(t),a&512&&(Ct||e===null||xl(e,e.return)),t.flags&32){u=t.stateNode;try{$e(u,"")}catch(S){bt(t,t.return,S)}}a&4&&t.stateNode!=null&&(u=t.memoizedProps,bc(t,u,e!==null?e.memoizedProps:u)),a&1024&&(Ec=!0);break;case 6:if(dl(l,t),hl(t),a&4){if(t.stateNode===null)throw Error(y(162));a=t.memoizedProps,e=t.stateNode;try{e.nodeValue=a}catch(S){bt(t,t.return,S)}}break;case 3:if(qn=null,u=zl,zl=jn(l.containerInfo),dl(l,t),zl=u,hl(t),a&4&&e!==null&&e.memoizedState.isDehydrated)try{Uu(l.containerInfo)}catch(S){bt(t,t.return,S)}Ec&&(Ec=!1,ur(t));break;case 4:a=zl,zl=jn(t.stateNode.containerInfo),dl(l,t),hl(t),zl=a;break;case 12:dl(l,t),hl(t);break;case 13:dl(l,t),hl(t),t.child.flags&8192&&t.memoizedState!==null!=(e!==null&&e.memoizedState!==null)&&(Rc=ul()),a&4&&(a=t.updateQueue,a!==null&&(t.updateQueue=null,Ac(t,a)));break;case 22:u=t.memoizedState!==null;var f=e!==null&&e.memoizedState!==null,v=wl,T=Ct;if(wl=v||u,Ct=T||f,dl(l,t),Ct=T,wl=v,hl(t),a&8192)t:for(l=t.stateNode,l._visibility=u?l._visibility&-2:l._visibility|1,u&&(e===null||f||wl||Ct||Be(t)),e=null,l=t;;){if(l.tag===5||l.tag===26){if(e===null){f=e=l;try{if(n=f.stateNode,u)i=n.style,typeof i.setProperty=="function"?i.setProperty("display","none","important"):i.display="none";else{c=f.stateNode;var O=f.memoizedProps.style,g=O!=null&&O.hasOwnProperty("display")?O.display:null;c.style.display=g==null||typeof g=="boolean"?"":(""+g).trim()}}catch(S){bt(f,f.return,S)}}}else if(l.tag===6){if(e===null){f=l;try{f.stateNode.nodeValue=u?"":f.memoizedProps}catch(S){bt(f,f.return,S)}}}else if((l.tag!==22&&l.tag!==23||l.memoizedState===null||l===t)&&l.child!==null){l.child.return=l,l=l.child;continue}if(l===t)break t;for(;l.sibling===null;){if(l.return===null||l.return===t)break t;e===l&&(e=null),l=l.return}e===l&&(e=null),l.sibling.return=l.return,l=l.sibling}a&4&&(a=t.updateQueue,a!==null&&(e=a.retryQueue,e!==null&&(a.retryQueue=null,Ac(t,e))));break;case 19:dl(l,t),hl(t),a&4&&(a=t.updateQueue,a!==null&&(t.updateQueue=null,Ac(t,a)));break;case 30:break;case 21:break;default:dl(l,t),hl(t)}}function hl(t){var l=t.flags;if(l&2){try{for(var e,a=t.return;a!==null;){if($o(a)){e=a;break}a=a.return}if(e==null)throw Error(y(160));switch(e.tag){case 27:var u=e.stateNode,n=pc(t);Tn(t,n,u);break;case 5:var i=e.stateNode;e.flags&32&&($e(i,""),e.flags&=-33);var c=pc(t);Tn(t,c,i);break;case 3:case 4:var f=e.stateNode.containerInfo,v=pc(t);Tc(t,v,f);break;default:throw Error(y(161))}}catch(T){bt(t,t.return,T)}t.flags&=-3}l&4096&&(t.flags&=-4097)}function ur(t){if(t.subtreeFlags&1024)for(t=t.child;t!==null;){var l=t;ur(l),l.tag===5&&l.flags&1024&&l.stateNode.reset(),t=t.sibling}}function ce(t,l){if(l.subtreeFlags&8772)for(l=l.child;l!==null;)Po(t,l.alternate,l),l=l.sibling}function Be(t){for(t=t.child;t!==null;){var l=t;switch(l.tag){case 0:case 11:case 14:case 15:ie(4,l,l.return),Be(l);break;case 1:xl(l,l.return);var e=l.stateNode;typeof e.componentWillUnmount=="function"&&ko(l,l.return,e),Be(l);break;case 27:Eu(l.stateNode);case 26:case 5:xl(l,l.return),Be(l);break;case 22:l.memoizedState===null&&Be(l);break;case 30:Be(l);break;default:Be(l)}t=t.sibling}}function fe(t,l,e){for(e=e&&(l.subtreeFlags&8772)!==0,l=l.child;l!==null;){var a=l.alternate,u=t,n=l,i=n.flags;switch(n.tag){case 0:case 11:case 15:fe(u,n,e),du(4,n);break;case 1:if(fe(u,n,e),a=n,u=a.stateNode,typeof u.componentDidMount=="function")try{u.componentDidMount()}catch(v){bt(a,a.return,v)}if(a=n,u=a.updateQueue,u!==null){var c=a.stateNode;try{var f=u.shared.hiddenCallbacks;if(f!==null)for(u.shared.hiddenCallbacks=null,u=0;u<f.length;u++)xs(f[u],c)}catch(v){bt(a,a.return,v)}}e&&i&64&&Jo(n),hu(n,n.return);break;case 27:Fo(n);case 26:case 5:fe(u,n,e),e&&a===null&&i&4&&Wo(n),hu(n,n.return);break;case 12:fe(u,n,e);break;case 13:fe(u,n,e),e&&i&4&&er(u,n);break;case 22:n.memoizedState===null&&fe(u,n,e),hu(n,n.return);break;case 30:break;default:fe(u,n,e)}l=l.sibling}}function Mc(t,l){var e=null;t!==null&&t.memoizedState!==null&&t.memoizedState.cachePool!==null&&(e=t.memoizedState.cachePool.pool),t=null,l.memoizedState!==null&&l.memoizedState.cachePool!==null&&(t=l.memoizedState.cachePool.pool),t!==e&&(t!=null&&t.refCount++,e!=null&&Ia(e))}function Oc(t,l){t=null,l.alternate!==null&&(t=l.alternate.memoizedState.cache),l=l.memoizedState.cache,l!==t&&(l.refCount++,t!=null&&Ia(t))}function Hl(t,l,e,a){if(l.subtreeFlags&10256)for(l=l.child;l!==null;)nr(t,l,e,a),l=l.sibling}function nr(t,l,e,a){var u=l.flags;switch(l.tag){case 0:case 11:case 15:Hl(t,l,e,a),u&2048&&du(9,l);break;case 1:Hl(t,l,e,a);break;case 3:Hl(t,l,e,a),u&2048&&(t=null,l.alternate!==null&&(t=l.alternate.memoizedState.cache),l=l.memoizedState.cache,l!==t&&(l.refCount++,t!=null&&Ia(t)));break;case 12:if(u&2048){Hl(t,l,e,a),t=l.stateNode;try{var n=l.memoizedProps,i=n.id,c=n.onPostCommit;typeof c=="function"&&c(i,l.alternate===null?"mount":"update",t.passiveEffectDuration,-0)}catch(f){bt(l,l.return,f)}}else Hl(t,l,e,a);break;case 13:Hl(t,l,e,a);break;case 23:break;case 22:n=l.stateNode,i=l.alternate,l.memoizedState!==null?n._visibility&2?Hl(t,l,e,a):mu(t,l):n._visibility&2?Hl(t,l,e,a):(n._visibility|=2,va(t,l,e,a,(l.subtreeFlags&10256)!==0)),u&2048&&Mc(i,l);break;case 24:Hl(t,l,e,a),u&2048&&Oc(l.alternate,l);break;default:Hl(t,l,e,a)}}function va(t,l,e,a,u){for(u=u&&(l.subtreeFlags&10256)!==0,l=l.child;l!==null;){var n=t,i=l,c=e,f=a,v=i.flags;switch(i.tag){case 0:case 11:case 15:va(n,i,c,f,u),du(8,i);break;case 23:break;case 22:var T=i.stateNode;i.memoizedState!==null?T._visibility&2?va(n,i,c,f,u):mu(n,i):(T._visibility|=2,va(n,i,c,f,u)),u&&v&2048&&Mc(i.alternate,i);break;case 24:va(n,i,c,f,u),u&&v&2048&&Oc(i.alternate,i);break;default:va(n,i,c,f,u)}l=l.sibling}}function mu(t,l){if(l.subtreeFlags&10256)for(l=l.child;l!==null;){var e=t,a=l,u=a.flags;switch(a.tag){case 22:mu(e,a),u&2048&&Mc(a.alternate,a);break;case 24:mu(e,a),u&2048&&Oc(a.alternate,a);break;default:mu(e,a)}l=l.sibling}}var vu=8192;function ya(t){if(t.subtreeFlags&vu)for(t=t.child;t!==null;)ir(t),t=t.sibling}function ir(t){switch(t.tag){case 26:ya(t),t.flags&vu&&t.memoizedState!==null&&zm(zl,t.memoizedState,t.memoizedProps);break;case 5:ya(t);break;case 3:case 4:var l=zl;zl=jn(t.stateNode.containerInfo),ya(t),zl=l;break;case 22:t.memoizedState===null&&(l=t.alternate,l!==null&&l.memoizedState!==null?(l=vu,vu=16777216,ya(t),vu=l):ya(t));break;default:ya(t)}}function cr(t){var l=t.alternate;if(l!==null&&(t=l.child,t!==null)){l.child=null;do l=t.sibling,t.sibling=null,t=l;while(t!==null)}}function yu(t){var l=t.deletions;if((t.flags&16)!==0){if(l!==null)for(var e=0;e<l.length;e++){var a=l[e];Kt=a,sr(a,t)}cr(t)}if(t.subtreeFlags&10256)for(t=t.child;t!==null;)fr(t),t=t.sibling}function fr(t){switch(t.tag){case 0:case 11:case 15:yu(t),t.flags&2048&&ie(9,t,t.return);break;case 3:yu(t);break;case 12:yu(t);break;case 22:var l=t.stateNode;t.memoizedState!==null&&l._visibility&2&&(t.return===null||t.return.tag!==13)?(l._visibility&=-3,En(t)):yu(t);break;default:yu(t)}}function En(t){var l=t.deletions;if((t.flags&16)!==0){if(l!==null)for(var e=0;e<l.length;e++){var a=l[e];Kt=a,sr(a,t)}cr(t)}for(t=t.child;t!==null;){switch(l=t,l.tag){case 0:case 11:case 15:ie(8,l,l.return),En(l);break;case 22:e=l.stateNode,e._visibility&2&&(e._visibility&=-3,En(l));break;default:En(l)}t=t.sibling}}function sr(t,l){for(;Kt!==null;){var e=Kt;switch(e.tag){case 0:case 11:case 15:ie(8,e,l);break;case 23:case 22:if(e.memoizedState!==null&&e.memoizedState.cachePool!==null){var a=e.memoizedState.cachePool.pool;a!=null&&a.refCount++}break;case 24:Ia(e.memoizedState.cache)}if(a=e.child,a!==null)a.return=e,Kt=a;else t:for(e=t;Kt!==null;){a=Kt;var u=a.sibling,n=a.return;if(tr(a),a===e){Kt=null;break t}if(u!==null){u.return=n,Kt=u;break t}Kt=n}}}var Lh={getCacheForType:function(t){var l=tl(Gt),e=l.data.get(t);return e===void 0&&(e=t(),l.data.set(t,e)),e}},Vh=typeof WeakMap=="function"?WeakMap:Map,ht=0,Tt=null,ut=null,ct=0,mt=0,ml=null,se=!1,ga=!1,Dc=!1,kl=0,Ut=0,oe=0,Ge=0,zc=0,Ml=0,Sa=0,gu=null,sl=null,_c=!1,Rc=0,An=1/0,Mn=null,re=null,Wt=0,de=null,ba=null,pa=0,Uc=0,Nc=null,or=null,Su=0,xc=null;function vl(){if((ht&2)!==0&&ct!==0)return ct&-ct;if(o.T!==null){var t=ca;return t!==0?t:Gc()}return Of()}function rr(){Ml===0&&(Ml=(ct&536870912)===0||rt?Tf():536870912);var t=Al.current;return t!==null&&(t.flags|=32),Ml}function yl(t,l,e){(t===Tt&&(mt===2||mt===9)||t.cancelPendingCommit!==null)&&(Ta(t,0),he(t,ct,Ml,!1)),qa(t,e),((ht&2)===0||t!==Tt)&&(t===Tt&&((ht&2)===0&&(Ge|=e),Ut===4&&he(t,ct,Ml,!1)),jl(t))}function dr(t,l,e){if((ht&6)!==0)throw Error(y(327));var a=!e&&(l&124)===0&&(l&t.expiredLanes)===0||Ca(t,l),u=a?Jh(t,l):Cc(t,l,!0),n=a;do{if(u===0){ga&&!a&&he(t,l,0,!1);break}else{if(e=t.current.alternate,n&&!Kh(e)){u=Cc(t,l,!1),n=!1;continue}if(u===2){if(n=l,t.errorRecoveryDisabledLanes&n)var i=0;else i=t.pendingLanes&-536870913,i=i!==0?i:i&536870912?536870912:0;if(i!==0){l=i;t:{var c=t;u=gu;var f=c.current.memoizedState.isDehydrated;if(f&&(Ta(c,i).flags|=256),i=Cc(c,i,!1),i!==2){if(Dc&&!f){c.errorRecoveryDisabledLanes|=n,Ge|=n,u=4;break t}n=sl,sl=u,n!==null&&(sl===null?sl=n:sl.push.apply(sl,n))}u=i}if(n=!1,u!==2)continue}}if(u===1){Ta(t,0),he(t,l,0,!0);break}t:{switch(a=t,n=u,n){case 0:case 1:throw Error(y(345));case 4:if((l&4194048)!==l)break;case 6:he(a,l,Ml,!se);break t;case 2:sl=null;break;case 3:case 5:break;default:throw Error(y(329))}if((l&62914560)===l&&(u=Rc+300-ul(),10<u)){if(he(a,l,Ml,!se),ju(a,0,!0)!==0)break t;a.timeoutHandle=Qr(hr.bind(null,a,e,sl,Mn,_c,l,Ml,Ge,Sa,se,n,2,-0,0),u);break t}hr(a,e,sl,Mn,_c,l,Ml,Ge,Sa,se,n,0,-0,0)}}break}while(!0);jl(t)}function hr(t,l,e,a,u,n,i,c,f,v,T,O,g,S){if(t.timeoutHandle=-1,O=l.subtreeFlags,(O&8192||(O&16785408)===16785408)&&(Ou={stylesheets:null,count:0,unsuspend:Dm},ir(l),O=_m(),O!==null)){t.cancelPendingCommit=O(pr.bind(null,t,l,n,e,a,u,i,c,f,T,1,g,S)),he(t,n,i,!v);return}pr(t,l,n,e,a,u,i,c,f)}function Kh(t){for(var l=t;;){var e=l.tag;if((e===0||e===11||e===15)&&l.flags&16384&&(e=l.updateQueue,e!==null&&(e=e.stores,e!==null)))for(var a=0;a<e.length;a++){var u=e[a],n=u.getSnapshot;u=u.value;try{if(!ol(n(),u))return!1}catch{return!1}}if(e=l.child,l.subtreeFlags&16384&&e!==null)e.return=l,l=e;else{if(l===t)break;for(;l.sibling===null;){if(l.return===null||l.return===t)return!0;l=l.return}l.sibling.return=l.return,l=l.sibling}}return!0}function he(t,l,e,a){l&=~zc,l&=~Ge,t.suspendedLanes|=l,t.pingedLanes&=~l,a&&(t.warmLanes|=l),a=t.expirationTimes;for(var u=l;0<u;){var n=31-B(u),i=1<<n;a[n]=-1,u&=~i}e!==0&&Af(t,e,l)}function On(){return(ht&6)===0?(bu(0),!1):!0}function Hc(){if(ut!==null){if(mt===0)var t=ut.return;else t=ut,Xl=He=null,$i(t),ha=null,su=0,t=ut;for(;t!==null;)wo(t.alternate,t),t=t.return;ut=null}}function Ta(t,l){var e=t.timeoutHandle;e!==-1&&(t.timeoutHandle=-1,sm(e)),e=t.cancelPendingCommit,e!==null&&(t.cancelPendingCommit=null,e()),Hc(),Tt=t,ut=e=Yl(t.current,null),ct=l,mt=0,ml=null,se=!1,ga=Ca(t,l),Dc=!1,Sa=Ml=zc=Ge=oe=Ut=0,sl=gu=null,_c=!1,(l&8)!==0&&(l|=l&32);var a=t.entangledLanes;if(a!==0)for(t=t.entanglements,a&=l;0<a;){var u=31-B(a),n=1<<u;l|=t[u],a&=~n}return kl=l,wu(),e}function mr(t,l){lt=null,o.H=dn,l===tu||l===ln?(l=Us(),mt=3):l===zs?(l=Us(),mt=4):mt=l===xo?8:l!==null&&typeof l=="object"&&typeof l.then=="function"?6:1,ml=l,ut===null&&(Ut=1,gn(t,bl(l,t.current)))}function vr(){var t=o.H;return o.H=dn,t===null?dn:t}function yr(){var t=o.A;return o.A=Lh,t}function jc(){Ut=4,se||(ct&4194048)!==ct&&Al.current!==null||(ga=!0),(oe&134217727)===0&&(Ge&134217727)===0||Tt===null||he(Tt,ct,Ml,!1)}function Cc(t,l,e){var a=ht;ht|=2;var u=vr(),n=yr();(Tt!==t||ct!==l)&&(Mn=null,Ta(t,l)),l=!1;var i=Ut;t:do try{if(mt!==0&&ut!==null){var c=ut,f=ml;switch(mt){case 8:Hc(),i=6;break t;case 3:case 2:case 9:case 6:Al.current===null&&(l=!0);var v=mt;if(mt=0,ml=null,Ea(t,c,f,v),e&&ga){i=0;break t}break;default:v=mt,mt=0,ml=null,Ea(t,c,f,v)}}wh(),i=Ut;break}catch(T){mr(t,T)}while(!0);return l&&t.shellSuspendCounter++,Xl=He=null,ht=a,o.H=u,o.A=n,ut===null&&(Tt=null,ct=0,wu()),i}function wh(){for(;ut!==null;)gr(ut)}function Jh(t,l){var e=ht;ht|=2;var a=vr(),u=yr();Tt!==t||ct!==l?(Mn=null,An=ul()+500,Ta(t,l)):ga=Ca(t,l);t:do try{if(mt!==0&&ut!==null){l=ut;var n=ml;l:switch(mt){case 1:mt=0,ml=null,Ea(t,l,n,1);break;case 2:case 9:if(_s(n)){mt=0,ml=null,Sr(l);break}l=function(){mt!==2&&mt!==9||Tt!==t||(mt=7),jl(t)},n.then(l,l);break t;case 3:mt=7;break t;case 4:mt=5;break t;case 7:_s(n)?(mt=0,ml=null,Sr(l)):(mt=0,ml=null,Ea(t,l,n,7));break;case 5:var i=null;switch(ut.tag){case 26:i=ut.memoizedState;case 5:case 27:var c=ut;if(!i||Pr(i)){mt=0,ml=null;var f=c.sibling;if(f!==null)ut=f;else{var v=c.return;v!==null?(ut=v,Dn(v)):ut=null}break l}}mt=0,ml=null,Ea(t,l,n,5);break;case 6:mt=0,ml=null,Ea(t,l,n,6);break;case 8:Hc(),Ut=6;break t;default:throw Error(y(462))}}kh();break}catch(T){mr(t,T)}while(!0);return Xl=He=null,o.H=a,o.A=u,ht=e,ut!==null?0:(Tt=null,ct=0,wu(),Ut)}function kh(){for(;ut!==null&&!wn();)gr(ut)}function gr(t){var l=Vo(t.alternate,t,kl);t.memoizedProps=t.pendingProps,l===null?Dn(t):ut=l}function Sr(t){var l=t,e=l.alternate;switch(l.tag){case 15:case 0:l=Bo(e,l,l.pendingProps,l.type,void 0,ct);break;case 11:l=Bo(e,l,l.pendingProps,l.type.render,l.ref,ct);break;case 5:$i(l);default:wo(e,l),l=ut=Ss(l,kl),l=Vo(e,l,kl)}t.memoizedProps=t.pendingProps,l===null?Dn(t):ut=l}function Ea(t,l,e,a){Xl=He=null,$i(l),ha=null,su=0;var u=l.return;try{if(Yh(t,u,l,e,ct)){Ut=1,gn(t,bl(e,t.current)),ut=null;return}}catch(n){if(u!==null)throw ut=u,n;Ut=1,gn(t,bl(e,t.current)),ut=null;return}l.flags&32768?(rt||a===1?t=!0:ga||(ct&536870912)!==0?t=!1:(se=t=!0,(a===2||a===9||a===3||a===6)&&(a=Al.current,a!==null&&a.tag===13&&(a.flags|=16384))),br(l,t)):Dn(l)}function Dn(t){var l=t;do{if((l.flags&32768)!==0){br(l,se);return}t=l.return;var e=Gh(l.alternate,l,kl);if(e!==null){ut=e;return}if(l=l.sibling,l!==null){ut=l;return}ut=l=t}while(l!==null);Ut===0&&(Ut=5)}function br(t,l){do{var e=Xh(t.alternate,t);if(e!==null){e.flags&=32767,ut=e;return}if(e=t.return,e!==null&&(e.flags|=32768,e.subtreeFlags=0,e.deletions=null),!l&&(t=t.sibling,t!==null)){ut=t;return}ut=t=e}while(t!==null);Ut=6,ut=null}function pr(t,l,e,a,u,n,i,c,f){t.cancelPendingCommit=null;do zn();while(Wt!==0);if((ht&6)!==0)throw Error(y(327));if(l!==null){if(l===t.current)throw Error(y(177));if(n=l.lanes|l.childLanes,n|=Oi,Dd(t,e,n,i,c,f),t===Tt&&(ut=Tt=null,ct=0),ba=l,de=t,pa=e,Uc=n,Nc=u,or=a,(l.subtreeFlags&10256)!==0||(l.flags&10256)!==0?(t.callbackNode=null,t.callbackPriority=0,Ih(pe,function(){return Or(),null})):(t.callbackNode=null,t.callbackPriority=0),a=(l.flags&13878)!==0,(l.subtreeFlags&13878)!==0||a){a=o.T,o.T=null,u=E.p,E.p=2,i=ht,ht|=4;try{Qh(t,l,e)}finally{ht=i,E.p=u,o.T=a}}Wt=1,Tr(),Er(),Ar()}}function Tr(){if(Wt===1){Wt=0;var t=de,l=ba,e=(l.flags&13878)!==0;if((l.subtreeFlags&13878)!==0||e){e=o.T,o.T=null;var a=E.p;E.p=2;var u=ht;ht|=4;try{ar(l,t);var n=Jc,i=fs(t.containerInfo),c=n.focusedElem,f=n.selectionRange;if(i!==c&&c&&c.ownerDocument&&cs(c.ownerDocument.documentElement,c)){if(f!==null&&pi(c)){var v=f.start,T=f.end;if(T===void 0&&(T=v),"selectionStart"in c)c.selectionStart=v,c.selectionEnd=Math.min(T,c.value.length);else{var O=c.ownerDocument||document,g=O&&O.defaultView||window;if(g.getSelection){var S=g.getSelection(),k=c.textContent.length,K=Math.min(f.start,k),St=f.end===void 0?K:Math.min(f.end,k);!S.extend&&K>St&&(i=St,St=K,K=i);var d=is(c,K),r=is(c,St);if(d&&r&&(S.rangeCount!==1||S.anchorNode!==d.node||S.anchorOffset!==d.offset||S.focusNode!==r.node||S.focusOffset!==r.offset)){var m=O.createRange();m.setStart(d.node,d.offset),S.removeAllRanges(),K>St?(S.addRange(m),S.extend(r.node,r.offset)):(m.setEnd(r.node,r.offset),S.addRange(m))}}}}for(O=[],S=c;S=S.parentNode;)S.nodeType===1&&O.push({element:S,left:S.scrollLeft,top:S.scrollTop});for(typeof c.focus=="function"&&c.focus(),c=0;c<O.length;c++){var A=O[c];A.element.scrollLeft=A.left,A.element.scrollTop=A.top}}Gn=!!wc,Jc=wc=null}finally{ht=u,E.p=a,o.T=e}}t.current=l,Wt=2}}function Er(){if(Wt===2){Wt=0;var t=de,l=ba,e=(l.flags&8772)!==0;if((l.subtreeFlags&8772)!==0||e){e=o.T,o.T=null;var a=E.p;E.p=2;var u=ht;ht|=4;try{Po(t,l.alternate,l)}finally{ht=u,E.p=a,o.T=e}}Wt=3}}function Ar(){if(Wt===4||Wt===3){Wt=0,Jn();var t=de,l=ba,e=pa,a=or;(l.subtreeFlags&10256)!==0||(l.flags&10256)!==0?Wt=5:(Wt=0,ba=de=null,Mr(t,t.pendingLanes));var u=t.pendingLanes;if(u===0&&(re=null),Pn(e),l=l.stateNode,h&&typeof h.onCommitFiberRoot=="function")try{h.onCommitFiberRoot(Te,l,void 0,(l.current.flags&128)===128)}catch{}if(a!==null){l=o.T,u=E.p,E.p=2,o.T=null;try{for(var n=t.onRecoverableError,i=0;i<a.length;i++){var c=a[i];n(c.value,{componentStack:c.stack})}}finally{o.T=l,E.p=u}}(pa&3)!==0&&zn(),jl(t),u=t.pendingLanes,(e&4194090)!==0&&(u&42)!==0?t===xc?Su++:(Su=0,xc=t):Su=0,bu(0)}}function Mr(t,l){(t.pooledCacheLanes&=l)===0&&(l=t.pooledCache,l!=null&&(t.pooledCache=null,Ia(l)))}function zn(t){return Tr(),Er(),Ar(),Or()}function Or(){if(Wt!==5)return!1;var t=de,l=Uc;Uc=0;var e=Pn(pa),a=o.T,u=E.p;try{E.p=32>e?32:e,o.T=null,e=Nc,Nc=null;var n=de,i=pa;if(Wt=0,ba=de=null,pa=0,(ht&6)!==0)throw Error(y(331));var c=ht;if(ht|=4,fr(n.current),nr(n,n.current,i,e),ht=c,bu(0,!1),h&&typeof h.onPostCommitFiberRoot=="function")try{h.onPostCommitFiberRoot(Te,n)}catch{}return!0}finally{E.p=u,o.T=a,Mr(t,l)}}function Dr(t,l,e){l=bl(e,l),l=oc(t.stateNode,l,2),t=ee(t,l,2),t!==null&&(qa(t,2),jl(t))}function bt(t,l,e){if(t.tag===3)Dr(t,t,e);else for(;l!==null;){if(l.tag===3){Dr(l,t,e);break}else if(l.tag===1){var a=l.stateNode;if(typeof l.type.getDerivedStateFromError=="function"||typeof a.componentDidCatch=="function"&&(re===null||!re.has(a))){t=bl(e,t),e=Uo(2),a=ee(l,e,2),a!==null&&(No(e,a,l,t),qa(a,2),jl(a));break}}l=l.return}}function qc(t,l,e){var a=t.pingCache;if(a===null){a=t.pingCache=new Vh;var u=new Set;a.set(l,u)}else u=a.get(l),u===void 0&&(u=new Set,a.set(l,u));u.has(e)||(Dc=!0,u.add(e),t=Wh.bind(null,t,l,e),l.then(t,t))}function Wh(t,l,e){var a=t.pingCache;a!==null&&a.delete(l),t.pingedLanes|=t.suspendedLanes&e,t.warmLanes&=~e,Tt===t&&(ct&e)===e&&(Ut===4||Ut===3&&(ct&62914560)===ct&&300>ul()-Rc?(ht&2)===0&&Ta(t,0):zc|=e,Sa===ct&&(Sa=0)),jl(t)}function zr(t,l){l===0&&(l=Ef()),t=aa(t,l),t!==null&&(qa(t,l),jl(t))}function $h(t){var l=t.memoizedState,e=0;l!==null&&(e=l.retryLane),zr(t,e)}function Fh(t,l){var e=0;switch(t.tag){case 13:var a=t.stateNode,u=t.memoizedState;u!==null&&(e=u.retryLane);break;case 19:a=t.stateNode;break;case 22:a=t.stateNode._retryCache;break;default:throw Error(y(314))}a!==null&&a.delete(l),zr(t,e)}function Ih(t,l){return Na(t,l)}var _n=null,Aa=null,Yc=!1,Rn=!1,Bc=!1,Xe=0;function jl(t){t!==Aa&&t.next===null&&(Aa===null?_n=Aa=t:Aa=Aa.next=t),Rn=!0,Yc||(Yc=!0,tm())}function bu(t,l){if(!Bc&&Rn){Bc=!0;do for(var e=!1,a=_n;a!==null;){if(t!==0){var u=a.pendingLanes;if(u===0)var n=0;else{var i=a.suspendedLanes,c=a.pingedLanes;n=(1<<31-B(42|t)+1)-1,n&=u&~(i&~c),n=n&201326741?n&201326741|1:n?n|2:0}n!==0&&(e=!0,Nr(a,n))}else n=ct,n=ju(a,a===Tt?n:0,a.cancelPendingCommit!==null||a.timeoutHandle!==-1),(n&3)===0||Ca(a,n)||(e=!0,Nr(a,n));a=a.next}while(e);Bc=!1}}function Ph(){_r()}function _r(){Rn=Yc=!1;var t=0;Xe!==0&&(fm()&&(t=Xe),Xe=0);for(var l=ul(),e=null,a=_n;a!==null;){var u=a.next,n=Rr(a,l);n===0?(a.next=null,e===null?_n=u:e.next=u,u===null&&(Aa=e)):(e=a,(t!==0||(n&3)!==0)&&(Rn=!0)),a=u}bu(t)}function Rr(t,l){for(var e=t.suspendedLanes,a=t.pingedLanes,u=t.expirationTimes,n=t.pendingLanes&-62914561;0<n;){var i=31-B(n),c=1<<i,f=u[i];f===-1?((c&e)===0||(c&a)!==0)&&(u[i]=Od(c,l)):f<=l&&(t.expiredLanes|=c),n&=~c}if(l=Tt,e=ct,e=ju(t,t===l?e:0,t.cancelPendingCommit!==null||t.timeoutHandle!==-1),a=t.callbackNode,e===0||t===l&&(mt===2||mt===9)||t.cancelPendingCommit!==null)return a!==null&&a!==null&&xa(a),t.callbackNode=null,t.callbackPriority=0;if((e&3)===0||Ca(t,e)){if(l=e&-e,l===t.callbackPriority)return l;switch(a!==null&&xa(a),Pn(e)){case 2:case 8:e=Qe;break;case 32:e=pe;break;case 268435456:e=Ha;break;default:e=pe}return a=Ur.bind(null,t),e=Na(e,a),t.callbackPriority=l,t.callbackNode=e,l}return a!==null&&a!==null&&xa(a),t.callbackPriority=2,t.callbackNode=null,2}function Ur(t,l){if(Wt!==0&&Wt!==5)return t.callbackNode=null,t.callbackPriority=0,null;var e=t.callbackNode;if(zn()&&t.callbackNode!==e)return null;var a=ct;return a=ju(t,t===Tt?a:0,t.cancelPendingCommit!==null||t.timeoutHandle!==-1),a===0?null:(dr(t,a,l),Rr(t,ul()),t.callbackNode!=null&&t.callbackNode===e?Ur.bind(null,t):null)}function Nr(t,l){if(zn())return null;dr(t,l,!0)}function tm(){om(function(){(ht&6)!==0?Na(Hu,Ph):_r()})}function Gc(){return Xe===0&&(Xe=Tf()),Xe}function xr(t){return t==null||typeof t=="symbol"||typeof t=="boolean"?null:typeof t=="function"?t:Gu(""+t)}function Hr(t,l){var e=l.ownerDocument.createElement("input");return e.name=l.name,e.value=l.value,t.id&&e.setAttribute("form",t.id),l.parentNode.insertBefore(e,l),t=new FormData(t),e.parentNode.removeChild(e),t}function lm(t,l,e,a,u){if(l==="submit"&&e&&e.stateNode===u){var n=xr((u[nl]||null).action),i=a.submitter;i&&(l=(l=i[nl]||null)?xr(l.formAction):i.getAttribute("formAction"),l!==null&&(n=l,i=null));var c=new Lu("action","action",null,a,u);t.push({event:c,listeners:[{instance:null,listener:function(){if(a.defaultPrevented){if(Xe!==0){var f=i?Hr(u,i):new FormData(u);nc(e,{pending:!0,data:f,method:u.method,action:n},null,f)}}else typeof n=="function"&&(c.preventDefault(),f=i?Hr(u,i):new FormData(u),nc(e,{pending:!0,data:f,method:u.method,action:n},n,f))},currentTarget:u}]})}}for(var Xc=0;Xc<Mi.length;Xc++){var Qc=Mi[Xc],em=Qc.toLowerCase(),am=Qc[0].toUpperCase()+Qc.slice(1);Dl(em,"on"+am)}Dl(rs,"onAnimationEnd"),Dl(ds,"onAnimationIteration"),Dl(hs,"onAnimationStart"),Dl("dblclick","onDoubleClick"),Dl("focusin","onFocus"),Dl("focusout","onBlur"),Dl(ph,"onTransitionRun"),Dl(Th,"onTransitionStart"),Dl(Eh,"onTransitionCancel"),Dl(ms,"onTransitionEnd"),Je("onMouseEnter",["mouseout","mouseover"]),Je("onMouseLeave",["mouseout","mouseover"]),Je("onPointerEnter",["pointerout","pointerover"]),Je("onPointerLeave",["pointerout","pointerover"]),Me("onChange","change click focusin focusout input keydown keyup selectionchange".split(" ")),Me("onSelect","focusout contextmenu dragend focusin keydown keyup mousedown mouseup selectionchange".split(" ")),Me("onBeforeInput",["compositionend","keypress","textInput","paste"]),Me("onCompositionEnd","compositionend focusout keydown keypress keyup mousedown".split(" ")),Me("onCompositionStart","compositionstart focusout keydown keypress keyup mousedown".split(" ")),Me("onCompositionUpdate","compositionupdate focusout keydown keypress keyup mousedown".split(" "));var pu="abort canplay canplaythrough durationchange emptied encrypted ended error loadeddata loadedmetadata loadstart pause play playing progress ratechange resize seeked seeking stalled suspend timeupdate volumechange waiting".split(" "),um=new Set("beforetoggle cancel close invalid load scroll scrollend toggle".split(" ").concat(pu));function jr(t,l){l=(l&4)!==0;for(var e=0;e<t.length;e++){var a=t[e],u=a.event;a=a.listeners;t:{var n=void 0;if(l)for(var i=a.length-1;0<=i;i--){var c=a[i],f=c.instance,v=c.currentTarget;if(c=c.listener,f!==n&&u.isPropagationStopped())break t;n=c,u.currentTarget=v;try{n(u)}catch(T){yn(T)}u.currentTarget=null,n=f}else for(i=0;i<a.length;i++){if(c=a[i],f=c.instance,v=c.currentTarget,c=c.listener,f!==n&&u.isPropagationStopped())break t;n=c,u.currentTarget=v;try{n(u)}catch(T){yn(T)}u.currentTarget=null,n=f}}}}function nt(t,l){var e=l[ti];e===void 0&&(e=l[ti]=new Set);var a=t+"__bubble";e.has(a)||(Cr(l,t,2,!1),e.add(a))}function Zc(t,l,e){var a=0;l&&(a|=4),Cr(e,t,a,l)}var Un="_reactListening"+Math.random().toString(36).slice(2);function Lc(t){if(!t[Un]){t[Un]=!0,zf.forEach(function(e){e!=="selectionchange"&&(um.has(e)||Zc(e,!1,t),Zc(e,!0,t))});var l=t.nodeType===9?t:t.ownerDocument;l===null||l[Un]||(l[Un]=!0,Zc("selectionchange",!1,l))}}function Cr(t,l,e,a){switch(nd(l)){case 2:var u=Nm;break;case 8:u=xm;break;default:u=af}e=u.bind(null,l,e,t),u=void 0,!ri||l!=="touchstart"&&l!=="touchmove"&&l!=="wheel"||(u=!0),a?u!==void 0?t.addEventListener(l,e,{capture:!0,passive:u}):t.addEventListener(l,e,!0):u!==void 0?t.addEventListener(l,e,{passive:u}):t.addEventListener(l,e,!1)}function Vc(t,l,e,a,u){var n=a;if((l&1)===0&&(l&2)===0&&a!==null)t:for(;;){if(a===null)return;var i=a.tag;if(i===3||i===4){var c=a.stateNode.containerInfo;if(c===u)break;if(i===4)for(i=a.return;i!==null;){var f=i.tag;if((f===3||f===4)&&i.stateNode.containerInfo===u)return;i=i.return}for(;c!==null;){if(i=Ve(c),i===null)return;if(f=i.tag,f===5||f===6||f===26||f===27){a=n=i;continue t}c=c.parentNode}}a=a.return}Qf(function(){var v=n,T=si(e),O=[];t:{var g=vs.get(t);if(g!==void 0){var S=Lu,k=t;switch(t){case"keypress":if(Qu(e)===0)break t;case"keydown":case"keyup":S=Id;break;case"focusin":k="focus",S=vi;break;case"focusout":k="blur",S=vi;break;case"beforeblur":case"afterblur":S=vi;break;case"click":if(e.button===2)break t;case"auxclick":case"dblclick":case"mousedown":case"mousemove":case"mouseup":case"mouseout":case"mouseover":case"contextmenu":S=Vf;break;case"drag":case"dragend":case"dragenter":case"dragexit":case"dragleave":case"dragover":case"dragstart":case"drop":S=Xd;break;case"touchcancel":case"touchend":case"touchmove":case"touchstart":S=lh;break;case rs:case ds:case hs:S=Ld;break;case ms:S=ah;break;case"scroll":case"scrollend":S=Bd;break;case"wheel":S=nh;break;case"copy":case"cut":case"paste":S=Kd;break;case"gotpointercapture":case"lostpointercapture":case"pointercancel":case"pointerdown":case"pointermove":case"pointerout":case"pointerover":case"pointerup":S=wf;break;case"toggle":case"beforetoggle":S=ch}var K=(l&4)!==0,St=!K&&(t==="scroll"||t==="scrollend"),d=K?g!==null?g+"Capture":null:g;K=[];for(var r=v,m;r!==null;){var A=r;if(m=A.stateNode,A=A.tag,A!==5&&A!==26&&A!==27||m===null||d===null||(A=Ga(r,d),A!=null&&K.push(Tu(r,A,m))),St)break;r=r.return}0<K.length&&(g=new S(g,k,null,e,T),O.push({event:g,listeners:K}))}}if((l&7)===0){t:{if(g=t==="mouseover"||t==="pointerover",S=t==="mouseout"||t==="pointerout",g&&e!==fi&&(k=e.relatedTarget||e.fromElement)&&(Ve(k)||k[Le]))break t;if((S||g)&&(g=T.window===T?T:(g=T.ownerDocument)?g.defaultView||g.parentWindow:window,S?(k=e.relatedTarget||e.toElement,S=v,k=k?Ve(k):null,k!==null&&(St=C(k),K=k.tag,k!==St||K!==5&&K!==27&&K!==6)&&(k=null)):(S=null,k=v),S!==k)){if(K=Vf,A="onMouseLeave",d="onMouseEnter",r="mouse",(t==="pointerout"||t==="pointerover")&&(K=wf,A="onPointerLeave",d="onPointerEnter",r="pointer"),St=S==null?g:Ba(S),m=k==null?g:Ba(k),g=new K(A,r+"leave",S,e,T),g.target=St,g.relatedTarget=m,A=null,Ve(T)===v&&(K=new K(d,r+"enter",k,e,T),K.target=m,K.relatedTarget=St,A=K),St=A,S&&k)l:{for(K=S,d=k,r=0,m=K;m;m=Ma(m))r++;for(m=0,A=d;A;A=Ma(A))m++;for(;0<r-m;)K=Ma(K),r--;for(;0<m-r;)d=Ma(d),m--;for(;r--;){if(K===d||d!==null&&K===d.alternate)break l;K=Ma(K),d=Ma(d)}K=null}else K=null;S!==null&&qr(O,g,S,K,!1),k!==null&&St!==null&&qr(O,St,k,K,!0)}}t:{if(g=v?Ba(v):window,S=g.nodeName&&g.nodeName.toLowerCase(),S==="select"||S==="input"&&g.type==="file")var G=ts;else if(If(g))if(ls)G=gh;else{G=vh;var at=mh}else S=g.nodeName,!S||S.toLowerCase()!=="input"||g.type!=="checkbox"&&g.type!=="radio"?v&&ci(v.elementType)&&(G=ts):G=yh;if(G&&(G=G(t,v))){Pf(O,G,e,T);break t}at&&at(t,g,v),t==="focusout"&&v&&g.type==="number"&&v.memoizedProps.value!=null&&ii(g,"number",g.value)}switch(at=v?Ba(v):window,t){case"focusin":(If(at)||at.contentEditable==="true")&&(ta=at,Ti=v,Ja=null);break;case"focusout":Ja=Ti=ta=null;break;case"mousedown":Ei=!0;break;case"contextmenu":case"mouseup":case"dragend":Ei=!1,ss(O,e,T);break;case"selectionchange":if(bh)break;case"keydown":case"keyup":ss(O,e,T)}var V;if(gi)t:{switch(t){case"compositionstart":var w="onCompositionStart";break t;case"compositionend":w="onCompositionEnd";break t;case"compositionupdate":w="onCompositionUpdate";break t}w=void 0}else Pe?$f(t,e)&&(w="onCompositionEnd"):t==="keydown"&&e.keyCode===229&&(w="onCompositionStart");w&&(Jf&&e.locale!=="ko"&&(Pe||w!=="onCompositionStart"?w==="onCompositionEnd"&&Pe&&(V=Zf()):(Il=T,di="value"in Il?Il.value:Il.textContent,Pe=!0)),at=Nn(v,w),0<at.length&&(w=new Kf(w,t,null,e,T),O.push({event:w,listeners:at}),V?w.data=V:(V=Ff(e),V!==null&&(w.data=V)))),(V=sh?oh(t,e):rh(t,e))&&(w=Nn(v,"onBeforeInput"),0<w.length&&(at=new Kf("onBeforeInput","beforeinput",null,e,T),O.push({event:at,listeners:w}),at.data=V)),lm(O,t,v,e,T)}jr(O,l)})}function Tu(t,l,e){return{instance:t,listener:l,currentTarget:e}}function Nn(t,l){for(var e=l+"Capture",a=[];t!==null;){var u=t,n=u.stateNode;if(u=u.tag,u!==5&&u!==26&&u!==27||n===null||(u=Ga(t,e),u!=null&&a.unshift(Tu(t,u,n)),u=Ga(t,l),u!=null&&a.push(Tu(t,u,n))),t.tag===3)return a;t=t.return}return[]}function Ma(t){if(t===null)return null;do t=t.return;while(t&&t.tag!==5&&t.tag!==27);return t||null}function qr(t,l,e,a,u){for(var n=l._reactName,i=[];e!==null&&e!==a;){var c=e,f=c.alternate,v=c.stateNode;if(c=c.tag,f!==null&&f===a)break;c!==5&&c!==26&&c!==27||v===null||(f=v,u?(v=Ga(e,n),v!=null&&i.unshift(Tu(e,v,f))):u||(v=Ga(e,n),v!=null&&i.push(Tu(e,v,f)))),e=e.return}i.length!==0&&t.push({event:l,listeners:i})}var nm=/\r\n?/g,im=/\u0000|\uFFFD/g;function Yr(t){return(typeof t=="string"?t:""+t).replace(nm,`
-`).replace(im,"")}function Br(t,l){return l=Yr(l),Yr(t)===l}function xn(){}function gt(t,l,e,a,u,n){switch(e){case"children":typeof a=="string"?l==="body"||l==="textarea"&&a===""||$e(t,a):(typeof a=="number"||typeof a=="bigint")&&l!=="body"&&$e(t,""+a);break;case"className":qu(t,"class",a);break;case"tabIndex":qu(t,"tabindex",a);break;case"dir":case"role":case"viewBox":case"width":case"height":qu(t,e,a);break;case"style":Gf(t,a,n);break;case"data":if(l!=="object"){qu(t,"data",a);break}case"src":case"href":if(a===""&&(l!=="a"||e!=="href")){t.removeAttribute(e);break}if(a==null||typeof a=="function"||typeof a=="symbol"||typeof a=="boolean"){t.removeAttribute(e);break}a=Gu(""+a),t.setAttribute(e,a);break;case"action":case"formAction":if(typeof a=="function"){t.setAttribute(e,"javascript:throw new Error('A React form was unexpectedly submitted. If you called form.submit() manually, consider using form.requestSubmit() instead. If you\\'re trying to use event.stopPropagation() in a submit event handler, consider also calling event.preventDefault().')");break}else typeof n=="function"&&(e==="formAction"?(l!=="input"&&gt(t,l,"name",u.name,u,null),gt(t,l,"formEncType",u.formEncType,u,null),gt(t,l,"formMethod",u.formMethod,u,null),gt(t,l,"formTarget",u.formTarget,u,null)):(gt(t,l,"encType",u.encType,u,null),gt(t,l,"method",u.method,u,null),gt(t,l,"target",u.target,u,null)));if(a==null||typeof a=="symbol"||typeof a=="boolean"){t.removeAttribute(e);break}a=Gu(""+a),t.setAttribute(e,a);break;case"onClick":a!=null&&(t.onclick=xn);break;case"onScroll":a!=null&&nt("scroll",t);break;case"onScrollEnd":a!=null&&nt("scrollend",t);break;case"dangerouslySetInnerHTML":if(a!=null){if(typeof a!="object"||!("__html"in a))throw Error(y(61));if(e=a.__html,e!=null){if(u.children!=null)throw Error(y(60));t.innerHTML=e}}break;case"multiple":t.multiple=a&&typeof a!="function"&&typeof a!="symbol";break;case"muted":t.muted=a&&typeof a!="function"&&typeof a!="symbol";break;case"suppressContentEditableWarning":case"suppressHydrationWarning":case"defaultValue":case"defaultChecked":case"innerHTML":case"ref":break;case"autoFocus":break;case"xlinkHref":if(a==null||typeof a=="function"||typeof a=="boolean"||typeof a=="symbol"){t.removeAttribute("xlink:href");break}e=Gu(""+a),t.setAttributeNS("http://www.w3.org/1999/xlink","xlink:href",e);break;case"contentEditable":case"spellCheck":case"draggable":case"value":case"autoReverse":case"externalResourcesRequired":case"focusable":case"preserveAlpha":a!=null&&typeof a!="function"&&typeof a!="symbol"?t.setAttribute(e,""+a):t.removeAttribute(e);break;case"inert":case"allowFullScreen":case"async":case"autoPlay":case"controls":case"default":case"defer":case"disabled":case"disablePictureInPicture":case"disableRemotePlayback":case"formNoValidate":case"hidden":case"loop":case"noModule":case"noValidate":case"open":case"playsInline":case"readOnly":case"required":case"reversed":case"scoped":case"seamless":case"itemScope":a&&typeof a!="function"&&typeof a!="symbol"?t.setAttribute(e,""):t.removeAttribute(e);break;case"capture":case"download":a===!0?t.setAttribute(e,""):a!==!1&&a!=null&&typeof a!="function"&&typeof a!="symbol"?t.setAttribute(e,a):t.removeAttribute(e);break;case"cols":case"rows":case"size":case"span":a!=null&&typeof a!="function"&&typeof a!="symbol"&&!isNaN(a)&&1<=a?t.setAttribute(e,a):t.removeAttribute(e);break;case"rowSpan":case"start":a==null||typeof a=="function"||typeof a=="symbol"||isNaN(a)?t.removeAttribute(e):t.setAttribute(e,a);break;case"popover":nt("beforetoggle",t),nt("toggle",t),Cu(t,"popover",a);break;case"xlinkActuate":Cl(t,"http://www.w3.org/1999/xlink","xlink:actuate",a);break;case"xlinkArcrole":Cl(t,"http://www.w3.org/1999/xlink","xlink:arcrole",a);break;case"xlinkRole":Cl(t,"http://www.w3.org/1999/xlink","xlink:role",a);break;case"xlinkShow":Cl(t,"http://www.w3.org/1999/xlink","xlink:show",a);break;case"xlinkTitle":Cl(t,"http://www.w3.org/1999/xlink","xlink:title",a);break;case"xlinkType":Cl(t,"http://www.w3.org/1999/xlink","xlink:type",a);break;case"xmlBase":Cl(t,"http://www.w3.org/XML/1998/namespace","xml:base",a);break;case"xmlLang":Cl(t,"http://www.w3.org/XML/1998/namespace","xml:lang",a);break;case"xmlSpace":Cl(t,"http://www.w3.org/XML/1998/namespace","xml:space",a);break;case"is":Cu(t,"is",a);break;case"innerText":case"textContent":break;default:(!(2<e.length)||e[0]!=="o"&&e[0]!=="O"||e[1]!=="n"&&e[1]!=="N")&&(e=qd.get(e)||e,Cu(t,e,a))}}function Kc(t,l,e,a,u,n){switch(e){case"style":Gf(t,a,n);break;case"dangerouslySetInnerHTML":if(a!=null){if(typeof a!="object"||!("__html"in a))throw Error(y(61));if(e=a.__html,e!=null){if(u.children!=null)throw Error(y(60));t.innerHTML=e}}break;case"children":typeof a=="string"?$e(t,a):(typeof a=="number"||typeof a=="bigint")&&$e(t,""+a);break;case"onScroll":a!=null&&nt("scroll",t);break;case"onScrollEnd":a!=null&&nt("scrollend",t);break;case"onClick":a!=null&&(t.onclick=xn);break;case"suppressContentEditableWarning":case"suppressHydrationWarning":case"innerHTML":case"ref":break;case"innerText":case"textContent":break;default:if(!_f.hasOwnProperty(e))t:{if(e[0]==="o"&&e[1]==="n"&&(u=e.endsWith("Capture"),l=e.slice(2,u?e.length-7:void 0),n=t[nl]||null,n=n!=null?n[e]:null,typeof n=="function"&&t.removeEventListener(l,n,u),typeof a=="function")){typeof n!="function"&&n!==null&&(e in t?t[e]=null:t.hasAttribute(e)&&t.removeAttribute(e)),t.addEventListener(l,a,u);break t}e in t?t[e]=a:a===!0?t.setAttribute(e,""):Cu(t,e,a)}}}function $t(t,l,e){switch(l){case"div":case"span":case"svg":case"path":case"a":case"g":case"p":case"li":break;case"img":nt("error",t),nt("load",t);var a=!1,u=!1,n;for(n in e)if(e.hasOwnProperty(n)){var i=e[n];if(i!=null)switch(n){case"src":a=!0;break;case"srcSet":u=!0;break;case"children":case"dangerouslySetInnerHTML":throw Error(y(137,l));default:gt(t,l,n,i,e,null)}}u&&gt(t,l,"srcSet",e.srcSet,e,null),a&&gt(t,l,"src",e.src,e,null);return;case"input":nt("invalid",t);var c=n=i=u=null,f=null,v=null;for(a in e)if(e.hasOwnProperty(a)){var T=e[a];if(T!=null)switch(a){case"name":u=T;break;case"type":i=T;break;case"checked":f=T;break;case"defaultChecked":v=T;break;case"value":n=T;break;case"defaultValue":c=T;break;case"children":case"dangerouslySetInnerHTML":if(T!=null)throw Error(y(137,l));break;default:gt(t,l,a,T,e,null)}}Cf(t,n,c,f,v,i,u,!1),Yu(t);return;case"select":nt("invalid",t),a=i=n=null;for(u in e)if(e.hasOwnProperty(u)&&(c=e[u],c!=null))switch(u){case"value":n=c;break;case"defaultValue":i=c;break;case"multiple":a=c;default:gt(t,l,u,c,e,null)}l=n,e=i,t.multiple=!!a,l!=null?We(t,!!a,l,!1):e!=null&&We(t,!!a,e,!0);return;case"textarea":nt("invalid",t),n=u=a=null;for(i in e)if(e.hasOwnProperty(i)&&(c=e[i],c!=null))switch(i){case"value":a=c;break;case"defaultValue":u=c;break;case"children":n=c;break;case"dangerouslySetInnerHTML":if(c!=null)throw Error(y(91));break;default:gt(t,l,i,c,e,null)}Yf(t,a,u,n),Yu(t);return;case"option":for(f in e)if(e.hasOwnProperty(f)&&(a=e[f],a!=null))switch(f){case"selected":t.selected=a&&typeof a!="function"&&typeof a!="symbol";break;default:gt(t,l,f,a,e,null)}return;case"dialog":nt("beforetoggle",t),nt("toggle",t),nt("cancel",t),nt("close",t);break;case"iframe":case"object":nt("load",t);break;case"video":case"audio":for(a=0;a<pu.length;a++)nt(pu[a],t);break;case"image":nt("error",t),nt("load",t);break;case"details":nt("toggle",t);break;case"embed":case"source":case"link":nt("error",t),nt("load",t);case"area":case"base":case"br":case"col":case"hr":case"keygen":case"meta":case"param":case"track":case"wbr":case"menuitem":for(v in e)if(e.hasOwnProperty(v)&&(a=e[v],a!=null))switch(v){case"children":case"dangerouslySetInnerHTML":throw Error(y(137,l));default:gt(t,l,v,a,e,null)}return;default:if(ci(l)){for(T in e)e.hasOwnProperty(T)&&(a=e[T],a!==void 0&&Kc(t,l,T,a,e,void 0));return}}for(c in e)e.hasOwnProperty(c)&&(a=e[c],a!=null&&gt(t,l,c,a,e,null))}function cm(t,l,e,a){switch(l){case"div":case"span":case"svg":case"path":case"a":case"g":case"p":case"li":break;case"input":var u=null,n=null,i=null,c=null,f=null,v=null,T=null;for(S in e){var O=e[S];if(e.hasOwnProperty(S)&&O!=null)switch(S){case"checked":break;case"value":break;case"defaultValue":f=O;default:a.hasOwnProperty(S)||gt(t,l,S,null,a,O)}}for(var g in a){var S=a[g];if(O=e[g],a.hasOwnProperty(g)&&(S!=null||O!=null))switch(g){case"type":n=S;break;case"name":u=S;break;case"checked":v=S;break;case"defaultChecked":T=S;break;case"value":i=S;break;case"defaultValue":c=S;break;case"children":case"dangerouslySetInnerHTML":if(S!=null)throw Error(y(137,l));break;default:S!==O&&gt(t,l,g,S,a,O)}}ni(t,i,c,f,v,T,n,u);return;case"select":S=i=c=g=null;for(n in e)if(f=e[n],e.hasOwnProperty(n)&&f!=null)switch(n){case"value":break;case"multiple":S=f;default:a.hasOwnProperty(n)||gt(t,l,n,null,a,f)}for(u in a)if(n=a[u],f=e[u],a.hasOwnProperty(u)&&(n!=null||f!=null))switch(u){case"value":g=n;break;case"defaultValue":c=n;break;case"multiple":i=n;default:n!==f&&gt(t,l,u,n,a,f)}l=c,e=i,a=S,g!=null?We(t,!!e,g,!1):!!a!=!!e&&(l!=null?We(t,!!e,l,!0):We(t,!!e,e?[]:"",!1));return;case"textarea":S=g=null;for(c in e)if(u=e[c],e.hasOwnProperty(c)&&u!=null&&!a.hasOwnProperty(c))switch(c){case"value":break;case"children":break;default:gt(t,l,c,null,a,u)}for(i in a)if(u=a[i],n=e[i],a.hasOwnProperty(i)&&(u!=null||n!=null))switch(i){case"value":g=u;break;case"defaultValue":S=u;break;case"children":break;case"dangerouslySetInnerHTML":if(u!=null)throw Error(y(91));break;default:u!==n&&gt(t,l,i,u,a,n)}qf(t,g,S);return;case"option":for(var k in e)if(g=e[k],e.hasOwnProperty(k)&&g!=null&&!a.hasOwnProperty(k))switch(k){case"selected":t.selected=!1;break;default:gt(t,l,k,null,a,g)}for(f in a)if(g=a[f],S=e[f],a.hasOwnProperty(f)&&g!==S&&(g!=null||S!=null))switch(f){case"selected":t.selected=g&&typeof g!="function"&&typeof g!="symbol";break;default:gt(t,l,f,g,a,S)}return;case"img":case"link":case"area":case"base":case"br":case"col":case"embed":case"hr":case"keygen":case"meta":case"param":case"source":case"track":case"wbr":case"menuitem":for(var K in e)g=e[K],e.hasOwnProperty(K)&&g!=null&&!a.hasOwnProperty(K)&&gt(t,l,K,null,a,g);for(v in a)if(g=a[v],S=e[v],a.hasOwnProperty(v)&&g!==S&&(g!=null||S!=null))switch(v){case"children":case"dangerouslySetInnerHTML":if(g!=null)throw Error(y(137,l));break;default:gt(t,l,v,g,a,S)}return;default:if(ci(l)){for(var St in e)g=e[St],e.hasOwnProperty(St)&&g!==void 0&&!a.hasOwnProperty(St)&&Kc(t,l,St,void 0,a,g);for(T in a)g=a[T],S=e[T],!a.hasOwnProperty(T)||g===S||g===void 0&&S===void 0||Kc(t,l,T,g,a,S);return}}for(var d in e)g=e[d],e.hasOwnProperty(d)&&g!=null&&!a.hasOwnProperty(d)&&gt(t,l,d,null,a,g);for(O in a)g=a[O],S=e[O],!a.hasOwnProperty(O)||g===S||g==null&&S==null||gt(t,l,O,g,a,S)}var wc=null,Jc=null;function Hn(t){return t.nodeType===9?t:t.ownerDocument}function Gr(t){switch(t){case"http://www.w3.org/2000/svg":return 1;case"http://www.w3.org/1998/Math/MathML":return 2;default:return 0}}function Xr(t,l){if(t===0)switch(l){case"svg":return 1;case"math":return 2;default:return 0}return t===1&&l==="foreignObject"?0:t}function kc(t,l){return t==="textarea"||t==="noscript"||typeof l.children=="string"||typeof l.children=="number"||typeof l.children=="bigint"||typeof l.dangerouslySetInnerHTML=="object"&&l.dangerouslySetInnerHTML!==null&&l.dangerouslySetInnerHTML.__html!=null}var Wc=null;function fm(){var t=window.event;return t&&t.type==="popstate"?t===Wc?!1:(Wc=t,!0):(Wc=null,!1)}var Qr=typeof setTimeout=="function"?setTimeout:void 0,sm=typeof clearTimeout=="function"?clearTimeout:void 0,Zr=typeof Promise=="function"?Promise:void 0,om=typeof queueMicrotask=="function"?queueMicrotask:typeof Zr<"u"?function(t){return Zr.resolve(null).then(t).catch(rm)}:Qr;function rm(t){setTimeout(function(){throw t})}function me(t){return t==="head"}function Lr(t,l){var e=l,a=0,u=0;do{var n=e.nextSibling;if(t.removeChild(e),n&&n.nodeType===8)if(e=n.data,e==="/$"){if(0<a&&8>a){e=a;var i=t.ownerDocument;if(e&1&&Eu(i.documentElement),e&2&&Eu(i.body),e&4)for(e=i.head,Eu(e),i=e.firstChild;i;){var c=i.nextSibling,f=i.nodeName;i[Ya]||f==="SCRIPT"||f==="STYLE"||f==="LINK"&&i.rel.toLowerCase()==="stylesheet"||e.removeChild(i),i=c}}if(u===0){t.removeChild(n),Uu(l);return}u--}else e==="$"||e==="$?"||e==="$!"?u++:a=e.charCodeAt(0)-48;else a=0;e=n}while(e);Uu(l)}function $c(t){var l=t.firstChild;for(l&&l.nodeType===10&&(l=l.nextSibling);l;){var e=l;switch(l=l.nextSibling,e.nodeName){case"HTML":case"HEAD":case"BODY":$c(e),li(e);continue;case"SCRIPT":case"STYLE":continue;case"LINK":if(e.rel.toLowerCase()==="stylesheet")continue}t.removeChild(e)}}function dm(t,l,e,a){for(;t.nodeType===1;){var u=e;if(t.nodeName.toLowerCase()!==l.toLowerCase()){if(!a&&(t.nodeName!=="INPUT"||t.type!=="hidden"))break}else if(a){if(!t[Ya])switch(l){case"meta":if(!t.hasAttribute("itemprop"))break;return t;case"link":if(n=t.getAttribute("rel"),n==="stylesheet"&&t.hasAttribute("data-precedence"))break;if(n!==u.rel||t.getAttribute("href")!==(u.href==null||u.href===""?null:u.href)||t.getAttribute("crossorigin")!==(u.crossOrigin==null?null:u.crossOrigin)||t.getAttribute("title")!==(u.title==null?null:u.title))break;return t;case"style":if(t.hasAttribute("data-precedence"))break;return t;case"script":if(n=t.getAttribute("src"),(n!==(u.src==null?null:u.src)||t.getAttribute("type")!==(u.type==null?null:u.type)||t.getAttribute("crossorigin")!==(u.crossOrigin==null?null:u.crossOrigin))&&n&&t.hasAttribute("async")&&!t.hasAttribute("itemprop"))break;return t;default:return t}}else if(l==="input"&&t.type==="hidden"){var n=u.name==null?null:""+u.name;if(u.type==="hidden"&&t.getAttribute("name")===n)return t}else return t;if(t=_l(t.nextSibling),t===null)break}return null}function hm(t,l,e){if(l==="")return null;for(;t.nodeType!==3;)if((t.nodeType!==1||t.nodeName!=="INPUT"||t.type!=="hidden")&&!e||(t=_l(t.nextSibling),t===null))return null;return t}function Fc(t){return t.data==="$!"||t.data==="$?"&&t.ownerDocument.readyState==="complete"}function mm(t,l){var e=t.ownerDocument;if(t.data!=="$?"||e.readyState==="complete")l();else{var a=function(){l(),e.removeEventListener("DOMContentLoaded",a)};e.addEventListener("DOMContentLoaded",a),t._reactRetry=a}}function _l(t){for(;t!=null;t=t.nextSibling){var l=t.nodeType;if(l===1||l===3)break;if(l===8){if(l=t.data,l==="$"||l==="$!"||l==="$?"||l==="F!"||l==="F")break;if(l==="/$")return null}}return t}var Ic=null;function Vr(t){t=t.previousSibling;for(var l=0;t;){if(t.nodeType===8){var e=t.data;if(e==="$"||e==="$!"||e==="$?"){if(l===0)return t;l--}else e==="/$"&&l++}t=t.previousSibling}return null}function Kr(t,l,e){switch(l=Hn(e),t){case"html":if(t=l.documentElement,!t)throw Error(y(452));return t;case"head":if(t=l.head,!t)throw Error(y(453));return t;case"body":if(t=l.body,!t)throw Error(y(454));return t;default:throw Error(y(451))}}function Eu(t){for(var l=t.attributes;l.length;)t.removeAttributeNode(l[0]);li(t)}var Ol=new Map,wr=new Set;function jn(t){return typeof t.getRootNode=="function"?t.getRootNode():t.nodeType===9?t:t.ownerDocument}var Wl=E.d;E.d={f:vm,r:ym,D:gm,C:Sm,L:bm,m:pm,X:Em,S:Tm,M:Am};function vm(){var t=Wl.f(),l=On();return t||l}function ym(t){var l=Ke(t);l!==null&&l.tag===5&&l.type==="form"?ro(l):Wl.r(t)}var Oa=typeof document>"u"?null:document;function Jr(t,l,e){var a=Oa;if(a&&typeof l=="string"&&l){var u=Sl(l);u='link[rel="'+t+'"][href="'+u+'"]',typeof e=="string"&&(u+='[crossorigin="'+e+'"]'),wr.has(u)||(wr.add(u),t={rel:t,crossOrigin:e,href:l},a.querySelector(u)===null&&(l=a.createElement("link"),$t(l,"link",t),Lt(l),a.head.appendChild(l)))}}function gm(t){Wl.D(t),Jr("dns-prefetch",t,null)}function Sm(t,l){Wl.C(t,l),Jr("preconnect",t,l)}function bm(t,l,e){Wl.L(t,l,e);var a=Oa;if(a&&t&&l){var u='link[rel="preload"][as="'+Sl(l)+'"]';l==="image"&&e&&e.imageSrcSet?(u+='[imagesrcset="'+Sl(e.imageSrcSet)+'"]',typeof e.imageSizes=="string"&&(u+='[imagesizes="'+Sl(e.imageSizes)+'"]')):u+='[href="'+Sl(t)+'"]';var n=u;switch(l){case"style":n=Da(t);break;case"script":n=za(t)}Ol.has(n)||(t=X({rel:"preload",href:l==="image"&&e&&e.imageSrcSet?void 0:t,as:l},e),Ol.set(n,t),a.querySelector(u)!==null||l==="style"&&a.querySelector(Au(n))||l==="script"&&a.querySelector(Mu(n))||(l=a.createElement("link"),$t(l,"link",t),Lt(l),a.head.appendChild(l)))}}function pm(t,l){Wl.m(t,l);var e=Oa;if(e&&t){var a=l&&typeof l.as=="string"?l.as:"script",u='link[rel="modulepreload"][as="'+Sl(a)+'"][href="'+Sl(t)+'"]',n=u;switch(a){case"audioworklet":case"paintworklet":case"serviceworker":case"sharedworker":case"worker":case"script":n=za(t)}if(!Ol.has(n)&&(t=X({rel:"modulepreload",href:t},l),Ol.set(n,t),e.querySelector(u)===null)){switch(a){case"audioworklet":case"paintworklet":case"serviceworker":case"sharedworker":case"worker":case"script":if(e.querySelector(Mu(n)))return}a=e.createElement("link"),$t(a,"link",t),Lt(a),e.head.appendChild(a)}}}function Tm(t,l,e){Wl.S(t,l,e);var a=Oa;if(a&&t){var u=we(a).hoistableStyles,n=Da(t);l=l||"default";var i=u.get(n);if(!i){var c={loading:0,preload:null};if(i=a.querySelector(Au(n)))c.loading=5;else{t=X({rel:"stylesheet",href:t,"data-precedence":l},e),(e=Ol.get(n))&&Pc(t,e);var f=i=a.createElement("link");Lt(f),$t(f,"link",t),f._p=new Promise(function(v,T){f.onload=v,f.onerror=T}),f.addEventListener("load",function(){c.loading|=1}),f.addEventListener("error",function(){c.loading|=2}),c.loading|=4,Cn(i,l,a)}i={type:"stylesheet",instance:i,count:1,state:c},u.set(n,i)}}}function Em(t,l){Wl.X(t,l);var e=Oa;if(e&&t){var a=we(e).hoistableScripts,u=za(t),n=a.get(u);n||(n=e.querySelector(Mu(u)),n||(t=X({src:t,async:!0},l),(l=Ol.get(u))&&tf(t,l),n=e.createElement("script"),Lt(n),$t(n,"link",t),e.head.appendChild(n)),n={type:"script",instance:n,count:1,state:null},a.set(u,n))}}function Am(t,l){Wl.M(t,l);var e=Oa;if(e&&t){var a=we(e).hoistableScripts,u=za(t),n=a.get(u);n||(n=e.querySelector(Mu(u)),n||(t=X({src:t,async:!0,type:"module"},l),(l=Ol.get(u))&&tf(t,l),n=e.createElement("script"),Lt(n),$t(n,"link",t),e.head.appendChild(n)),n={type:"script",instance:n,count:1,state:null},a.set(u,n))}}function kr(t,l,e,a){var u=(u=J.current)?jn(u):null;if(!u)throw Error(y(446));switch(t){case"meta":case"title":return null;case"style":return typeof e.precedence=="string"&&typeof e.href=="string"?(l=Da(e.href),e=we(u).hoistableStyles,a=e.get(l),a||(a={type:"style",instance:null,count:0,state:null},e.set(l,a)),a):{type:"void",instance:null,count:0,state:null};case"link":if(e.rel==="stylesheet"&&typeof e.href=="string"&&typeof e.precedence=="string"){t=Da(e.href);var n=we(u).hoistableStyles,i=n.get(t);if(i||(u=u.ownerDocument||u,i={type:"stylesheet",instance:null,count:0,state:{loading:0,preload:null}},n.set(t,i),(n=u.querySelector(Au(t)))&&!n._p&&(i.instance=n,i.state.loading=5),Ol.has(t)||(e={rel:"preload",as:"style",href:e.href,crossOrigin:e.crossOrigin,integrity:e.integrity,media:e.media,hrefLang:e.hrefLang,referrerPolicy:e.referrerPolicy},Ol.set(t,e),n||Mm(u,t,e,i.state))),l&&a===null)throw Error(y(528,""));return i}if(l&&a!==null)throw Error(y(529,""));return null;case"script":return l=e.async,e=e.src,typeof e=="string"&&l&&typeof l!="function"&&typeof l!="symbol"?(l=za(e),e=we(u).hoistableScripts,a=e.get(l),a||(a={type:"script",instance:null,count:0,state:null},e.set(l,a)),a):{type:"void",instance:null,count:0,state:null};default:throw Error(y(444,t))}}function Da(t){return'href="'+Sl(t)+'"'}function Au(t){return'link[rel="stylesheet"]['+t+"]"}function Wr(t){return X({},t,{"data-precedence":t.precedence,precedence:null})}function Mm(t,l,e,a){t.querySelector('link[rel="preload"][as="style"]['+l+"]")?a.loading=1:(l=t.createElement("link"),a.preload=l,l.addEventListener("load",function(){return a.loading|=1}),l.addEventListener("error",function(){return a.loading|=2}),$t(l,"link",e),Lt(l),t.head.appendChild(l))}function za(t){return'[src="'+Sl(t)+'"]'}function Mu(t){return"script[async]"+t}function $r(t,l,e){if(l.count++,l.instance===null)switch(l.type){case"style":var a=t.querySelector('style[data-href~="'+Sl(e.href)+'"]');if(a)return l.instance=a,Lt(a),a;var u=X({},e,{"data-href":e.href,"data-precedence":e.precedence,href:null,precedence:null});return a=(t.ownerDocument||t).createElement("style"),Lt(a),$t(a,"style",u),Cn(a,e.precedence,t),l.instance=a;case"stylesheet":u=Da(e.href);var n=t.querySelector(Au(u));if(n)return l.state.loading|=4,l.instance=n,Lt(n),n;a=Wr(e),(u=Ol.get(u))&&Pc(a,u),n=(t.ownerDocument||t).createElement("link"),Lt(n);var i=n;return i._p=new Promise(function(c,f){i.onload=c,i.onerror=f}),$t(n,"link",a),l.state.loading|=4,Cn(n,e.precedence,t),l.instance=n;case"script":return n=za(e.src),(u=t.querySelector(Mu(n)))?(l.instance=u,Lt(u),u):(a=e,(u=Ol.get(n))&&(a=X({},e),tf(a,u)),t=t.ownerDocument||t,u=t.createElement("script"),Lt(u),$t(u,"link",a),t.head.appendChild(u),l.instance=u);case"void":return null;default:throw Error(y(443,l.type))}else l.type==="stylesheet"&&(l.state.loading&4)===0&&(a=l.instance,l.state.loading|=4,Cn(a,e.precedence,t));return l.instance}function Cn(t,l,e){for(var a=e.querySelectorAll('link[rel="stylesheet"][data-precedence],style[data-precedence]'),u=a.length?a[a.length-1]:null,n=u,i=0;i<a.length;i++){var c=a[i];if(c.dataset.precedence===l)n=c;else if(n!==u)break}n?n.parentNode.insertBefore(t,n.nextSibling):(l=e.nodeType===9?e.head:e,l.insertBefore(t,l.firstChild))}function Pc(t,l){t.crossOrigin==null&&(t.crossOrigin=l.crossOrigin),t.referrerPolicy==null&&(t.referrerPolicy=l.referrerPolicy),t.title==null&&(t.title=l.title)}function tf(t,l){t.crossOrigin==null&&(t.crossOrigin=l.crossOrigin),t.referrerPolicy==null&&(t.referrerPolicy=l.referrerPolicy),t.integrity==null&&(t.integrity=l.integrity)}var qn=null;function Fr(t,l,e){if(qn===null){var a=new Map,u=qn=new Map;u.set(e,a)}else u=qn,a=u.get(e),a||(a=new Map,u.set(e,a));if(a.has(t))return a;for(a.set(t,null),e=e.getElementsByTagName(t),u=0;u<e.length;u++){var n=e[u];if(!(n[Ya]||n[Pt]||t==="link"&&n.getAttribute("rel")==="stylesheet")&&n.namespaceURI!=="http://www.w3.org/2000/svg"){var i=n.getAttribute(l)||"";i=t+i;var c=a.get(i);c?c.push(n):a.set(i,[n])}}return a}function Ir(t,l,e){t=t.ownerDocument||t,t.head.insertBefore(e,l==="title"?t.querySelector("head > title"):null)}function Om(t,l,e){if(e===1||l.itemProp!=null)return!1;switch(t){case"meta":case"title":return!0;case"style":if(typeof l.precedence!="string"||typeof l.href!="string"||l.href==="")break;return!0;case"link":if(typeof l.rel!="string"||typeof l.href!="string"||l.href===""||l.onLoad||l.onError)break;switch(l.rel){case"stylesheet":return t=l.disabled,typeof l.precedence=="string"&&t==null;default:return!0}case"script":if(l.async&&typeof l.async!="function"&&typeof l.async!="symbol"&&!l.onLoad&&!l.onError&&l.src&&typeof l.src=="string")return!0}return!1}function Pr(t){return!(t.type==="stylesheet"&&(t.state.loading&3)===0)}var Ou=null;function Dm(){}function zm(t,l,e){if(Ou===null)throw Error(y(475));var a=Ou;if(l.type==="stylesheet"&&(typeof e.media!="string"||matchMedia(e.media).matches!==!1)&&(l.state.loading&4)===0){if(l.instance===null){var u=Da(e.href),n=t.querySelector(Au(u));if(n){t=n._p,t!==null&&typeof t=="object"&&typeof t.then=="function"&&(a.count++,a=Yn.bind(a),t.then(a,a)),l.state.loading|=4,l.instance=n,Lt(n);return}n=t.ownerDocument||t,e=Wr(e),(u=Ol.get(u))&&Pc(e,u),n=n.createElement("link"),Lt(n);var i=n;i._p=new Promise(function(c,f){i.onload=c,i.onerror=f}),$t(n,"link",e),l.instance=n}a.stylesheets===null&&(a.stylesheets=new Map),a.stylesheets.set(l,t),(t=l.state.preload)&&(l.state.loading&3)===0&&(a.count++,l=Yn.bind(a),t.addEventListener("load",l),t.addEventListener("error",l))}}function _m(){if(Ou===null)throw Error(y(475));var t=Ou;return t.stylesheets&&t.count===0&&lf(t,t.stylesheets),0<t.count?function(l){var e=setTimeout(function(){if(t.stylesheets&&lf(t,t.stylesheets),t.unsuspend){var a=t.unsuspend;t.unsuspend=null,a()}},6e4);return t.unsuspend=l,function(){t.unsuspend=null,clearTimeout(e)}}:null}function Yn(){if(this.count--,this.count===0){if(this.stylesheets)lf(this,this.stylesheets);else if(this.unsuspend){var t=this.unsuspend;this.unsuspend=null,t()}}}var Bn=null;function lf(t,l){t.stylesheets=null,t.unsuspend!==null&&(t.count++,Bn=new Map,l.forEach(Rm,t),Bn=null,Yn.call(t))}function Rm(t,l){if(!(l.state.loading&4)){var e=Bn.get(t);if(e)var a=e.get(null);else{e=new Map,Bn.set(t,e);for(var u=t.querySelectorAll("link[data-precedence],style[data-precedence]"),n=0;n<u.length;n++){var i=u[n];(i.nodeName==="LINK"||i.getAttribute("media")!=="not all")&&(e.set(i.dataset.precedence,i),a=i)}a&&e.set(null,a)}u=l.instance,i=u.getAttribute("data-precedence"),n=e.get(i)||a,n===a&&e.set(null,u),e.set(i,u),this.count++,a=Yn.bind(this),u.addEventListener("load",a),u.addEventListener("error",a),n?n.parentNode.insertBefore(u,n.nextSibling):(t=t.nodeType===9?t.head:t,t.insertBefore(u,t.firstChild)),l.state.loading|=4}}var Du={$$typeof:F,Provider:null,Consumer:null,_currentValue:N,_currentValue2:N,_threadCount:0};function Um(t,l,e,a,u,n,i,c){this.tag=1,this.containerInfo=t,this.pingCache=this.current=this.pendingChildren=null,this.timeoutHandle=-1,this.callbackNode=this.next=this.pendingContext=this.context=this.cancelPendingCommit=null,this.callbackPriority=0,this.expirationTimes=Fn(-1),this.entangledLanes=this.shellSuspendCounter=this.errorRecoveryDisabledLanes=this.expiredLanes=this.warmLanes=this.pingedLanes=this.suspendedLanes=this.pendingLanes=0,this.entanglements=Fn(0),this.hiddenUpdates=Fn(null),this.identifierPrefix=a,this.onUncaughtError=u,this.onCaughtError=n,this.onRecoverableError=i,this.pooledCache=null,this.pooledCacheLanes=0,this.formState=c,this.incompleteTransitions=new Map}function td(t,l,e,a,u,n,i,c,f,v,T,O){return t=new Um(t,l,e,i,c,f,v,O),l=1,n===!0&&(l|=24),n=rl(3,null,null,l),t.current=n,n.stateNode=t,l=qi(),l.refCount++,t.pooledCache=l,l.refCount++,n.memoizedState={element:a,isDehydrated:e,cache:l},Xi(n),t}function ld(t){return t?(t=ua,t):ua}function ed(t,l,e,a,u,n){u=ld(u),a.context===null?a.context=u:a.pendingContext=u,a=le(l),a.payload={element:e},n=n===void 0?null:n,n!==null&&(a.callback=n),e=ee(t,a,l),e!==null&&(yl(e,t,l),eu(e,t,l))}function ad(t,l){if(t=t.memoizedState,t!==null&&t.dehydrated!==null){var e=t.retryLane;t.retryLane=e!==0&&e<l?e:l}}function ef(t,l){ad(t,l),(t=t.alternate)&&ad(t,l)}function ud(t){if(t.tag===13){var l=aa(t,67108864);l!==null&&yl(l,t,67108864),ef(t,67108864)}}var Gn=!0;function Nm(t,l,e,a){var u=o.T;o.T=null;var n=E.p;try{E.p=2,af(t,l,e,a)}finally{E.p=n,o.T=u}}function xm(t,l,e,a){var u=o.T;o.T=null;var n=E.p;try{E.p=8,af(t,l,e,a)}finally{E.p=n,o.T=u}}function af(t,l,e,a){if(Gn){var u=uf(a);if(u===null)Vc(t,l,a,Xn,e),id(t,a);else if(jm(u,t,l,e,a))a.stopPropagation();else if(id(t,a),l&4&&-1<Hm.indexOf(t)){for(;u!==null;){var n=Ke(u);if(n!==null)switch(n.tag){case 3:if(n=n.stateNode,n.current.memoizedState.isDehydrated){var i=Ae(n.pendingLanes);if(i!==0){var c=n;for(c.pendingLanes|=2,c.entangledLanes|=2;i;){var f=1<<31-B(i);c.entanglements[1]|=f,i&=~f}jl(n),(ht&6)===0&&(An=ul()+500,bu(0))}}break;case 13:c=aa(n,2),c!==null&&yl(c,n,2),On(),ef(n,2)}if(n=uf(a),n===null&&Vc(t,l,a,Xn,e),n===u)break;u=n}u!==null&&a.stopPropagation()}else Vc(t,l,a,null,e)}}function uf(t){return t=si(t),nf(t)}var Xn=null;function nf(t){if(Xn=null,t=Ve(t),t!==null){var l=C(t);if(l===null)t=null;else{var e=l.tag;if(e===13){if(t=$(l),t!==null)return t;t=null}else if(e===3){if(l.stateNode.current.memoizedState.isDehydrated)return l.tag===3?l.stateNode.containerInfo:null;t=null}else l!==t&&(t=null)}}return Xn=t,null}function nd(t){switch(t){case"beforetoggle":case"cancel":case"click":case"close":case"contextmenu":case"copy":case"cut":case"auxclick":case"dblclick":case"dragend":case"dragstart":case"drop":case"focusin":case"focusout":case"input":case"invalid":case"keydown":case"keypress":case"keyup":case"mousedown":case"mouseup":case"paste":case"pause":case"play":case"pointercancel":case"pointerdown":case"pointerup":case"ratechange":case"reset":case"resize":case"seeked":case"submit":case"toggle":case"touchcancel":case"touchend":case"touchstart":case"volumechange":case"change":case"selectionchange":case"textInput":case"compositionstart":case"compositionend":case"compositionupdate":case"beforeblur":case"afterblur":case"beforeinput":case"blur":case"fullscreenchange":case"focus":case"hashchange":case"popstate":case"select":case"selectstart":return 2;case"drag":case"dragenter":case"dragexit":case"dragleave":case"dragover":case"mousemove":case"mouseout":case"mouseover":case"pointermove":case"pointerout":case"pointerover":case"scroll":case"touchmove":case"wheel":case"mouseenter":case"mouseleave":case"pointerenter":case"pointerleave":return 8;case"message":switch(kn()){case Hu:return 2;case Qe:return 8;case pe:case Wn:return 32;case Ha:return 268435456;default:return 32}default:return 32}}var cf=!1,ve=null,ye=null,ge=null,zu=new Map,_u=new Map,Se=[],Hm="mousedown mouseup touchcancel touchend touchstart auxclick dblclick pointercancel pointerdown pointerup dragend dragstart drop compositionend compositionstart keydown keypress keyup input textInput copy cut paste click change contextmenu reset".split(" ");function id(t,l){switch(t){case"focusin":case"focusout":ve=null;break;case"dragenter":case"dragleave":ye=null;break;case"mouseover":case"mouseout":ge=null;break;case"pointerover":case"pointerout":zu.delete(l.pointerId);break;case"gotpointercapture":case"lostpointercapture":_u.delete(l.pointerId)}}function Ru(t,l,e,a,u,n){return t===null||t.nativeEvent!==n?(t={blockedOn:l,domEventName:e,eventSystemFlags:a,nativeEvent:n,targetContainers:[u]},l!==null&&(l=Ke(l),l!==null&&ud(l)),t):(t.eventSystemFlags|=a,l=t.targetContainers,u!==null&&l.indexOf(u)===-1&&l.push(u),t)}function jm(t,l,e,a,u){switch(l){case"focusin":return ve=Ru(ve,t,l,e,a,u),!0;case"dragenter":return ye=Ru(ye,t,l,e,a,u),!0;case"mouseover":return ge=Ru(ge,t,l,e,a,u),!0;case"pointerover":var n=u.pointerId;return zu.set(n,Ru(zu.get(n)||null,t,l,e,a,u)),!0;case"gotpointercapture":return n=u.pointerId,_u.set(n,Ru(_u.get(n)||null,t,l,e,a,u)),!0}return!1}function cd(t){var l=Ve(t.target);if(l!==null){var e=C(l);if(e!==null){if(l=e.tag,l===13){if(l=$(e),l!==null){t.blockedOn=l,zd(t.priority,function(){if(e.tag===13){var a=vl();a=In(a);var u=aa(e,a);u!==null&&yl(u,e,a),ef(e,a)}});return}}else if(l===3&&e.stateNode.current.memoizedState.isDehydrated){t.blockedOn=e.tag===3?e.stateNode.containerInfo:null;return}}}t.blockedOn=null}function Qn(t){if(t.blockedOn!==null)return!1;for(var l=t.targetContainers;0<l.length;){var e=uf(t.nativeEvent);if(e===null){e=t.nativeEvent;var a=new e.constructor(e.type,e);fi=a,e.target.dispatchEvent(a),fi=null}else return l=Ke(e),l!==null&&ud(l),t.blockedOn=e,!1;l.shift()}return!0}function fd(t,l,e){Qn(t)&&e.delete(l)}function Cm(){cf=!1,ve!==null&&Qn(ve)&&(ve=null),ye!==null&&Qn(ye)&&(ye=null),ge!==null&&Qn(ge)&&(ge=null),zu.forEach(fd),_u.forEach(fd)}function Zn(t,l){t.blockedOn===l&&(t.blockedOn=null,cf||(cf=!0,M.unstable_scheduleCallback(M.unstable_NormalPriority,Cm)))}var Ln=null;function sd(t){Ln!==t&&(Ln=t,M.unstable_scheduleCallback(M.unstable_NormalPriority,function(){Ln===t&&(Ln=null);for(var l=0;l<t.length;l+=3){var e=t[l],a=t[l+1],u=t[l+2];if(typeof a!="function"){if(nf(a||e)===null)continue;break}var n=Ke(e);n!==null&&(t.splice(l,3),l-=3,nc(n,{pending:!0,data:u,method:e.method,action:a},a,u))}}))}function Uu(t){function l(f){return Zn(f,t)}ve!==null&&Zn(ve,t),ye!==null&&Zn(ye,t),ge!==null&&Zn(ge,t),zu.forEach(l),_u.forEach(l);for(var e=0;e<Se.length;e++){var a=Se[e];a.blockedOn===t&&(a.blockedOn=null)}for(;0<Se.length&&(e=Se[0],e.blockedOn===null);)cd(e),e.blockedOn===null&&Se.shift();if(e=(t.ownerDocument||t).$$reactFormReplay,e!=null)for(a=0;a<e.length;a+=3){var u=e[a],n=e[a+1],i=u[nl]||null;if(typeof n=="function")i||sd(e);else if(i){var c=null;if(n&&n.hasAttribute("formAction")){if(u=n,i=n[nl]||null)c=i.formAction;else if(nf(u)!==null)continue}else c=i.action;typeof c=="function"?e[a+1]=c:(e.splice(a,3),a-=3),sd(e)}}}function ff(t){this._internalRoot=t}Vn.prototype.render=ff.prototype.render=function(t){var l=this._internalRoot;if(l===null)throw Error(y(409));var e=l.current,a=vl();ed(e,a,t,l,null,null)},Vn.prototype.unmount=ff.prototype.unmount=function(){var t=this._internalRoot;if(t!==null){this._internalRoot=null;var l=t.containerInfo;ed(t.current,2,null,t,null,null),On(),l[Le]=null}};function Vn(t){this._internalRoot=t}Vn.prototype.unstable_scheduleHydration=function(t){if(t){var l=Of();t={blockedOn:null,target:t,priority:l};for(var e=0;e<Se.length&&l!==0&&l<Se[e].priority;e++);Se.splice(e,0,t),e===0&&cd(t)}};var od=Z.version;if(od!=="19.1.0")throw Error(y(527,od,"19.1.0"));E.findDOMNode=function(t){var l=t._reactInternals;if(l===void 0)throw typeof t.render=="function"?Error(y(188)):(t=Object.keys(t).join(","),Error(y(268,t)));return t=Q(l),t=t!==null?D(t):null,t=t===null?null:t.stateNode,t};var qm={bundleType:0,version:"19.1.0",rendererPackageName:"react-dom",currentDispatcherRef:o,reconcilerVersion:"19.1.0"};if(typeof __REACT_DEVTOOLS_GLOBAL_HOOK__<"u"){var Kn=__REACT_DEVTOOLS_GLOBAL_HOOK__;if(!Kn.isDisabled&&Kn.supportsFiber)try{Te=Kn.inject(qm),h=Kn}catch{}}return xu.createRoot=function(t,l){if(!H(t))throw Error(y(299));var e=!1,a="",u=Do,n=zo,i=_o,c=null;return l!=null&&(l.unstable_strictMode===!0&&(e=!0),l.identifierPrefix!==void 0&&(a=l.identifierPrefix),l.onUncaughtError!==void 0&&(u=l.onUncaughtError),l.onCaughtError!==void 0&&(n=l.onCaughtError),l.onRecoverableError!==void 0&&(i=l.onRecoverableError),l.unstable_transitionCallbacks!==void 0&&(c=l.unstable_transitionCallbacks)),l=td(t,1,!1,null,null,e,a,u,n,i,c,null),t[Le]=l.current,Lc(t),new ff(l)},xu.hydrateRoot=function(t,l,e){if(!H(t))throw Error(y(299));var a=!1,u="",n=Do,i=zo,c=_o,f=null,v=null;return e!=null&&(e.unstable_strictMode===!0&&(a=!0),e.identifierPrefix!==void 0&&(u=e.identifierPrefix),e.onUncaughtError!==void 0&&(n=e.onUncaughtError),e.onCaughtError!==void 0&&(i=e.onCaughtError),e.onRecoverableError!==void 0&&(c=e.onRecoverableError),e.unstable_transitionCallbacks!==void 0&&(f=e.unstable_transitionCallbacks),e.formState!==void 0&&(v=e.formState)),l=td(t,1,!0,l,e??null,a,u,n,i,c,f,v),l.context=ld(null),e=l.current,a=vl(),a=In(a),u=le(a),u.callback=null,ee(e,u,a),e=a,l.current.lanes=e,qa(l,e),jl(l),t[Le]=l.current,Lc(t),new Vn(l)},xu.version="19.1.0",xu}var pd;function Jm(){if(pd)return rf.exports;pd=1;function M(){if(!(typeof __REACT_DEVTOOLS_GLOBAL_HOOK__>"u"||typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE!="function"))try{__REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE(M)}catch(Z){console.error(Z)}}return M(),rf.exports=wm(),rf.exports}var km=Jm(),vf={exports:{}},Td;function Wm(){return Td||(Td=1,(function(M,Z){(function(q,y){M.exports=y()})(self,(function(){return(()=>{var q={d:(p,b)=>{for(var _ in b)q.o(b,_)&&!q.o(p,_)&&Object.defineProperty(p,_,{enumerable:!0,get:b[_]})},o:(p,b)=>Object.prototype.hasOwnProperty.call(p,b)},y={};let H,C,$,qt;var Q;q.d(y,{default:()=>el}),(function(p){p.SetSize="set-size",p.StreamItems="stream-items",p.StreamContextItem="stream-context-item",p.SaveItems="save-items",p.SelectItem="select-item",p.AssociateItem="associate-item",p.DeassociateItem="deassociate-item",p.ClearSelection="clear-selection",p.CreateItem="create-item",p.CreateItems="create-items",p.DeleteItems="delete-items",p.SetComponentData="set-component-data",p.InstallLocalComponent="install-local-component",p.ToggleActivateComponent="toggle-activate-component",p.RequestPermissions="request-permissions",p.PresentConflictResolution="present-conflict-resolution",p.DuplicateItem="duplicate-item",p.ComponentRegistered="component-registered",p.ActivateThemes="themes",p.Reply="reply",p.SaveSuccess="save-success",p.SaveError="save-error",p.ThemesActivated="themes-activated",p.KeyDown="key-down",p.KeyUp="key-up",p.Click="click"})(H||(H={})),(function(p){p[p.Web=1]="Web",p[p.Desktop=2]="Desktop",p[p.Mobile=3]="Mobile"})(C||(C={})),(function(p){p.Any="*",p.Item="SF|Item",p.RootKey="SN|RootKey|NoSync",p.ItemsKey="SN|ItemsKey",p.EncryptedStorage="SN|EncryptedStorage",p.Note="Note",p.Tag="Tag",p.SmartTag="SN|SmartTag",p.Component="SN|Component",p.Editor="SN|Editor",p.ActionsExtension="Extension",p.UserPrefs="SN|UserPreferences",p.HistorySession="SN|HistorySession",p.Theme="SN|Theme",p.Mfa="SF|MFA",p.ServerExtension="SF|Extension",p.FilesafeCredentials="SN|FileSafe|Credentials",p.FilesafeFileMetadata="SN|FileSafe|FileMetadata",p.FilesafeIntegration="SN|FileSafe|Integration",p.ExtensionRepo="SN|ExtensionRepo"})($||($={})),(function(p){p.Pinned="pinned",p.Archived="archived",p.Locked="locked",p.UserModifiedDate="client_updated_at",p.DefaultEditor="defaultEditor",p.MobileRules="mobileRules",p.NotAvailableOnMobile="notAvailableOnMobile",p.MobileActive="mobileActive",p.LastSize="lastSize",p.PrefersPlainEditor="prefersPlainEditor",p.ComponentInstallError="installError"})(qt||(qt={}));var D=new Uint8Array(16);function X(){if(!Q&&!(Q=typeof crypto<"u"&&crypto.getRandomValues&&crypto.getRandomValues.bind(crypto)||typeof msCrypto<"u"&&typeof msCrypto.getRandomValues=="function"&&msCrypto.getRandomValues.bind(msCrypto)))throw new Error("crypto.getRandomValues() not supported. See https://github.com/uuidjs/uuid#getrandomvalues-not-supported");return Q(D)}const ft=/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000)$/i,et=function(p){return typeof p=="string"&&ft.test(p)};for(var P=[],At=0;At<256;++At)P.push((At+256).toString(16).substr(1));const Qt=function(p,b,_){var U=(p=p||{}).random||(p.rng||X)();return U[6]=15&U[6]|64,U[8]=63&U[8]|128,(function(o){var E=arguments.length>1&&arguments[1]!==void 0?arguments[1]:0,N=(P[o[E+0]]+P[o[E+1]]+P[o[E+2]]+P[o[E+3]]+"-"+P[o[E+4]]+P[o[E+5]]+"-"+P[o[E+6]]+P[o[E+7]]+"-"+P[o[E+8]]+P[o[E+9]]+"-"+P[o[E+10]]+P[o[E+11]]+P[o[E+12]]+P[o[E+13]]+P[o[E+14]]+P[o[E+15]]).toLowerCase();if(!et(N))throw TypeError("Stringified UUID is invalid");return N})(U)},zt=p=>{var b;const _={[C.Web]:"web",[C.Desktop]:"desktop",[C.Mobile]:"mobile"};return(b=_[p])!==null&&b!==void 0?b:_[C.Web]},Jt=p=>p!=null,Mt=()=>{};class F{static get isSupported(){return!(!window.console&&!console)}static get info(){return F.isSupported&&this.enabled?console.log.bind(console):Mt}static get error(){return F.isSupported?console.error.bind(console):Mt}}var Zt,tt,_t,Et;function Nt(p,b){var _=Object.keys(p);if(Object.getOwnPropertySymbols){var U=Object.getOwnPropertySymbols(p);b&&(U=U.filter((function(o){return Object.getOwnPropertyDescriptor(p,o).enumerable}))),_.push.apply(_,U)}return _}function Ft(p){for(var b=1;b<arguments.length;b++){var _=arguments[b]!=null?arguments[b]:{};b%2?Nt(Object(_),!0).forEach((function(U){vt(p,U,_[U])})):Object.getOwnPropertyDescriptors?Object.defineProperties(p,Object.getOwnPropertyDescriptors(_)):Nt(Object(_)).forEach((function(U){Object.defineProperty(p,U,Object.getOwnPropertyDescriptor(_,U))}))}return p}function vt(p,b,_){return b in p?Object.defineProperty(p,b,{value:_,enumerable:!0,configurable:!0,writable:!0}):p[b]=_,p}(tt="enabled")in(Zt=F)?Object.defineProperty(Zt,tt,{value:!1,enumerable:!0,configurable:!0,writable:!0}):Zt[tt]=!1,(function(p){p.Component="component"})(_t||(_t={})),(function(p){p.Shift="Shift",p.Ctrl="Control",p.Meta="Meta"})(Et||(Et={}));class el{constructor(b){if(vt(this,"contentWindow",void 0),vt(this,"initialPermissions",void 0),vt(this,"onReadyCallback",void 0),vt(this,"component",{activeThemes:[],acceptsThemes:!0}),vt(this,"sentMessages",[]),vt(this,"messageQueue",[]),vt(this,"lastStreamedItem",void 0),vt(this,"pendingSaveItems",void 0),vt(this,"pendingSaveTimeout",void 0),vt(this,"pendingSaveParams",void 0),vt(this,"coallesedSaving",!0),vt(this,"coallesedSavingDelay",250),vt(this,"messageHandler",void 0),vt(this,"keyDownEventListener",void 0),vt(this,"keyUpEventListener",void 0),vt(this,"clickEventListener",void 0),vt(this,"onThemesChangeCallback",void 0),vt(this,"concernTimeouts",[]),!b||!b.targetWindow)throw new Error("contentWindow must be a valid Window object.");this.contentWindow=b.targetWindow,this.processParameters(b),this.registerMessageHandler(),this.registerKeyboardEventListeners(),this.registerMouseEventListeners()}processParameters(b){var _;const{initialPermissions:U,options:o,onReady:E,onThemesChange:N}=b;var W;U&&U.length>0&&(this.initialPermissions=U),Jt(o==null?void 0:o.coallesedSaving)&&(this.coallesedSaving=o.coallesedSaving),Jt(o==null?void 0:o.coallesedSavingDelay)&&(this.coallesedSavingDelay=o.coallesedSavingDelay),Jt(o==null?void 0:o.acceptsThemes)&&(this.component.acceptsThemes=(W=o==null?void 0:o.acceptsThemes)===null||W===void 0||W),Jt(E)&&(this.onReadyCallback=E),Jt(N)&&(this.onThemesChangeCallback=N),F.enabled=(_=o==null?void 0:o.debug)!==null&&_!==void 0&&_}deinit(){this.onReadyCallback=void 0,this.component={acceptsThemes:!0,activeThemes:[]},this.messageQueue=[],this.sentMessages=[],this.lastStreamedItem=void 0,this.pendingSaveItems=void 0,this.pendingSaveTimeout=void 0,this.pendingSaveParams=void 0,this.messageHandler&&(this.contentWindow.document.removeEventListener("message",this.messageHandler),this.contentWindow.removeEventListener("message",this.messageHandler)),this.keyDownEventListener&&this.contentWindow.removeEventListener("keydown",this.keyDownEventListener),this.keyUpEventListener&&this.contentWindow.removeEventListener("keyup",this.keyUpEventListener),this.clickEventListener&&this.contentWindow.removeEventListener("click",this.clickEventListener)}registerMessageHandler(){this.messageHandler=b=>{if(!imAcceptHostMessage(this,b))return;if(F.info("Components API Message received:",b.data),document.referrer&&new URL(document.referrer).origin!==new URL(b.origin).origin)return;const{data:_}=b,U=(o=>{if(typeof o!="string")return!1;try{const E=JSON.parse(o),N=Object.prototype.toString.call(E);return N==="[object Object]"||N==="[object Array]"}catch{return!1}})(_)?JSON.parse(_):_;if(U){if(this.component.origin===void 0&&U.action===H.ComponentRegistered)this.component.origin=b.origin;else if(b.origin!==this.component.origin)return;this.handleMessage(U)}else F.error("Invalid data received. Skipping...")},this.contentWindow.document.addEventListener("message",this.messageHandler,!1),this.contentWindow.addEventListener("message",this.messageHandler,!1),F.info("Waiting for messages...")}registerKeyboardEventListeners(){this.keyDownEventListener=b=>{F.info("A key has been pressed: ".concat(b.key)),b.ctrlKey?this.keyDownEvent(Et.Ctrl):b.shiftKey?this.keyDownEvent(Et.Shift):(b.metaKey||b.key==="Meta")&&this.keyDownEvent(Et.Meta)},this.keyUpEventListener=b=>{F.info("A key has been released: ".concat(b.key)),b.key==="Control"?this.keyUpEvent(Et.Ctrl):b.key==="Shift"?this.keyUpEvent(Et.Shift):b.key==="Meta"&&this.keyUpEvent(Et.Meta)},this.contentWindow.addEventListener("keydown",this.keyDownEventListener,!1),this.contentWindow.addEventListener("keyup",this.keyUpEventListener,!1)}registerMouseEventListeners(){this.clickEventListener=b=>{F.info("A click has been performed."),this.mouseClickEvent()},this.contentWindow.addEventListener("click",this.clickEventListener,!1)}handleMessage(b){switch(b.action){case H.ComponentRegistered:this.component.sessionKey=b.sessionKey,b.componentData&&(this.component.data=b.componentData),this.onReady(b.data),F.info("Component successfully registered with payload:",b);break;case H.ActivateThemes:this.activateThemes(b.data.themes);break;default:{var _,U;if(!b.original)return;const o=(_=this.sentMessages)===null||_===void 0?void 0:_.filter((E=>{var N;return E.messageId===((N=b.original)===null||N===void 0?void 0:N.messageId)}))[0];if(!o){const E=this.contentWindow.document.title,N=("The extension '".concat(E,"' is attempting to communicate with Standard Notes, ")+"but an error is preventing it from doing so. Please restart this extension and try again.").replace("  "," ");return void F.info(N)}o==null||(U=o.callback)===null||U===void 0||U.call(o,b.data);break}}}onReady(b){this.component.environment=b.environment,this.component.platform=b.platform,this.component.uuid=b.uuid,this.initialPermissions&&this.initialPermissions.length>0&&this.requestPermissions(this.initialPermissions);for(const _ of this.messageQueue)this.postMessage(_.action,_.data,_.callback);this.messageQueue=[],F.info("Data passed to onReady:",b),this.activateThemes(b.activeThemeUrls||[]),this.postMessage(H.ThemesActivated,{}),this.onReadyCallback&&this.onReadyCallback()}getSelfComponentUUID(){return this.component.uuid}isRunningInDesktopApplication(){return this.component.environment===zt(C.Desktop)}isRunningInMobileApplication(){return this.component.environment===zt(C.Mobile)}getComponentDataValueForKey(b){if(this.component.data)return this.component.data[b]}setComponentDataValueForKey(b,_){if(!this.component.data)throw new Error("The component has not been initialized.");if(!b||b&&b.length===0)throw new Error("The key for the data value should be a valid string.");this.component.data=Ft(Ft({},this.component.data),{},{[b]:_}),this.postMessage(H.SetComponentData,{componentData:this.component.data})}clearComponentData(){this.component.data={},this.postMessage(H.SetComponentData,{componentData:this.component.data})}postMessage(b,_,U){if(!this.component.sessionKey)return void this.messageQueue.push({action:b,data:_,api:_t.Component,callback:U});const o={action:b,data:_,messageId:this.generateUUID(),sessionKey:this.component.sessionKey,api:_t.Component};let N;imTrackHostReply(this,o,U),N=this.isRunningInMobileApplication()?JSON.stringify(o):o,F.info("Posting message:",N),this.contentWindow.parent.postMessage(N,this.component.origin)}requestPermissions(b,_){this.postMessage(H.RequestPermissions,{permissions:b},(()=>{_&&_()}))}activateThemes(){let b=arguments.length>0&&arguments[0]!==void 0?arguments[0]:[];if(!this.component.acceptsThemes)return;F.info("Incoming themes:",b);const{activeThemes:_}=this.component;if(_&&_.sort().toString()==b.sort().toString())return;let U=b;const o=[];for(const E of _)b.includes(E)?U=U.filter((N=>N!==E)):o.push(E);F.info("Deactivating themes:",o),F.info("Activating themes:",U);for(const E of o)this.deactivateTheme(E);this.component.activeThemes=b;for(const E of U){if(!E)continue;const N=this.contentWindow.document.createElement("link");N.id=btoa(E),N.href=E,N.type="text/css",N.rel="stylesheet",N.media="screen,print",N.className="custom-theme",this.contentWindow.document.getElementsByTagName("head")[0].appendChild(N)}this.onThemesChangeCallback&&this.onThemesChangeCallback()}themeElementForUrl(b){return Array.from(this.contentWindow.document.getElementsByClassName("custom-theme")).slice().find((_=>_.id==btoa(b)))}deactivateTheme(b){const _=this.themeElementForUrl(b);_&&_.parentNode&&(_.setAttribute("disabled","true"),_.parentNode.removeChild(_))}generateUUID(){return Qt()}get platform(){return this.component.platform}get environment(){return this.component.environment}streamItems(b,_){this.postMessage(H.StreamItems,{content_types:b},(U=>{_(U.items)}))}streamContextItem(b){this.postMessage(H.StreamContextItem,{},(_=>{const{item:U}=_;(!this.lastStreamedItem||this.lastStreamedItem.uuid!==U.uuid)&&this.pendingSaveTimeout&&(clearTimeout(this.pendingSaveTimeout),this.performSavingOfItems(this.pendingSaveParams),this.pendingSaveTimeout=void 0,this.pendingSaveParams=void 0),this.lastStreamedItem=U,b(this.lastStreamedItem)}))}selectItem(b){this.postMessage(H.SelectItem,{item:this.jsonObjectForItem(b)})}clearSelection(){this.postMessage(H.ClearSelection,{content_type:$.Tag})}createItem(b,_){this.postMessage(H.CreateItem,{item:this.jsonObjectForItem(b)},(U=>{let{item:o}=U;!o&&U.items&&U.items.length>0&&(o=U.items[0]),this.associateItem(o),_&&_(o)}))}createItems(b,_){const U=b.map((o=>this.jsonObjectForItem(o)));this.postMessage(H.CreateItems,{items:U},(o=>{_&&_(o.items)}))}associateItem(b){this.postMessage(H.AssociateItem,{item:this.jsonObjectForItem(b)})}deassociateItem(b){this.postMessage(H.DeassociateItem,{item:this.jsonObjectForItem(b)})}deleteItem(b,_){this.deleteItems([b],_)}deleteItems(b,_){const U={items:b.map((o=>this.jsonObjectForItem(o)))};this.postMessage(H.DeleteItems,U,(o=>{_&&_(o)}))}sendCustomEvent(b,_,U){this.postMessage(b,_,(o=>{U&&U(o)}))}saveItem(b,_){let U=arguments.length>2&&arguments[2]!==void 0&&arguments[2];this.saveItems([b],_,U)}saveItemWithPresave(b,_,U){this.saveItemsWithPresave([b],_,U)}saveItemsWithPresave(b,_,U){this.saveItems(b,U,!1,_)}performSavingOfItems(b){let{items:_,presave:U,callback:o}=b;const E=setTimeout((()=>{this.concernTimeouts.forEach((W=>clearTimeout(W))),alert("This editor is unable to communicate with Standard Notes. Your changes may not be saved. Please backup your changes, then restart the application and try again.")}),5e3);this.concernTimeouts.push(E),U&&U();const N=[];for(const W of _)N.push(this.jsonObjectForItem(W));this.postMessage(H.SaveItems,{items:N},(()=>{this.concernTimeouts.forEach((W=>clearTimeout(W))),o==null||o()}))}saveItems(b,_){let U=arguments.length>2&&arguments[2]!==void 0&&arguments[2],o=arguments.length>3?arguments[3]:void 0;if(this.pendingSaveItems||(this.pendingSaveItems=[]),this.coallesedSaving&&!U){this.pendingSaveTimeout&&clearTimeout(this.pendingSaveTimeout);const E=b.map((W=>W.uuid)),N=this.pendingSaveItems.filter((W=>!E.includes(W.uuid)));this.pendingSaveItems=N.concat(b),this.pendingSaveParams={items:this.pendingSaveItems,presave:o,callback:_},this.pendingSaveTimeout=setTimeout((()=>{this.performSavingOfItems(this.pendingSaveParams),this.pendingSaveItems=[],this.pendingSaveTimeout=void 0,this.pendingSaveParams=null}),this.coallesedSavingDelay)}else this.performSavingOfItems({items:b,presave:o,callback:_})}setSize(b,_){this.postMessage(H.SetSize,{type:"container",width:b,height:_})}keyDownEvent(b){this.postMessage(H.KeyDown,{keyboardModifier:b})}keyUpEvent(b){this.postMessage(H.KeyUp,{keyboardModifier:b})}mouseClickEvent(){this.postMessage(H.Click,{})}jsonObjectForItem(b){const _=Object.assign({},b);return _.children=null,_.parent=null,_}getItemAppDataValue(b,_){var U,o;return b==null||(U=b.content)===null||U===void 0||(o=U.appData)===null||o===void 0?void 0:o["org.standardnotes.sn"][_]}}return y.default})()}))})(vf)),vf.exports}var $m=Wm();const Fm=Bm($m),Ad=["1️⃣","2️⃣","3️⃣","📓","📚","✅","💡","📍"],_a={bubbleTheme:"lime",backgroundTheme:"sand",wallpaper:!0,artwork:"classic",scale:1.12,reactionOrder:Ad,deletedEmojis:[]};let yf=null;const gf=new Set,Md=M=>{if(!M)return;if(M.isMetadataUpdate===true){if(yf?.uuid!==M.uuid)return;imApplyNoteMetadata(yf,M);for(const q of gf)q(M);return}const Z=M.content?M:{...M,content:{text:""}};yf=Z;for(const q of gf)q(Z)},pf=new Fm({targetWindow:window,options:{coallesedSaving:!1,acceptsThemes:!1},onReady:()=>{imInitializeSelectionPreferences(pf);imInitializeSilentTimer(pf);pf.streamContextItem(Md)}}),Im=()=>pf.streamContextItem(Md),Sf=()=>imFormat.newId(),Pm=M=>imFormat.serialize(M);/* Size visual content directly: expanding to auto would clamp scrollTop during IME. */
-function imResizeVisualComposer(input){
-  if(!input)return;
-  const style=getComputedStyle(input),limit=parseFloat(style.lineHeight)*3.5+20;
-  const last=input.lastElementChild,natural=last?last.offsetTop+last.offsetHeight+parseFloat(style.paddingBottom):parseFloat(style.lineHeight)+20;
-  const height=Math.max(parseFloat(style.minHeight)||0,Math.min(natural,limit));
-  if(input.style.height!==`${height}px`)input.style.height=`${height}px`;
-  const overflow=natural>limit?'auto':'hidden';if(input.style.overflowY!==overflow)input.style.overflowY=overflow;
-}
-/* Created after the React prefix; props are shared with Mosaic's DOM fields. */
-function ImParagraphSpacingSetting({settings,disabled,change}){
-  const host=dt.useRef(null),control=dt.useRef(null),latest=dt.useRef(change);latest.current=change;
-  dt.useLayoutEffect(()=>{const item=imParagraphSpacing.control(settings,value=>latest.current({paragraphSpacing:value}));control.current=item;host.current.append(item.dom);return()=>{item.dom.remove();control.current=null;};},[]);
-  dt.useLayoutEffect(()=>control.current?.update(settings,disabled),[settings,disabled]);
-  return x.jsx('div',{ref:host,style:{width:'100%'}});
-}
-const ImVisualField=dt.forwardRef((props,ref)=>{
-  const host=dt.useRef(null),field=dt.useRef(null),latest=dt.useRef(props),pending=dt.useRef(new Set()),context=dt.useRef(null);latest.current=props;
-  dt.useLayoutEffect(()=>{
-    const control=imRichField.create({id:props.id,capture:true,
-      onChange:value=>{pending.current.add(value);latest.current.onChange?.({target:control.dom});},
-      onSubmit:()=>latest.current.onRichSubmit?.(),
-      onKeyDown:event=>latest.current.onKeyDown?.(event),
-      onResize:()=>latest.current.onRichResize?.()});
-    field.current=control;host.current.append(control.wrapper);
-    if(typeof ref==='function')ref(control.dom);else if(ref)ref.current=control.dom;
-    return()=>{if(typeof ref==='function')ref(null);else if(ref)ref.current=null;field.current=null;control.destroy();};
-  },[]);
-  dt.useLayoutEffect(()=>{
-    const control=field.current;if(!control)return;
-    control.configure({disabled:props.disabled,label:props['aria-label'],placeholder:props.placeholder});
-    const key=props.richContext||'',value=props.value||'';
-    if(context.current!==key){context.current=key;pending.current.clear();control.setContext(key,value,!!props.richPlain);}
-    else if(value===control.value()){pending.current.clear();}
-    else if(!pending.current.has(value)){pending.current.clear();control.setContext(key,value,!!props.richPlain);}
-    latest.current.onRichResize?.();
-  });
-  return x.jsx('div',{ref:host,className:'im-rich-react'});
-});
-const ImPrivateTextarea=dt.forwardRef((props,ref)=>props.id==='append-text'?x.jsx(ImVisualField,{...props,ref}):x.jsx('textarea',{...props,...imPrivateTextProps,ref}));
-const ImPrivateInput=dt.forwardRef((props,ref)=>x.jsx('input',{...props,...imPrivateTextProps,ref}));
-const ImMarkdownMessage=dt.memo(function({message,onCheck,selecting,noteId}){
-  const node=dt.useRef(null),callback=dt.useRef(onCheck);callback.current=onCheck;
-  dt.useLayoutEffect(()=>{imMarkdown.render(node.current,imMarkdown.message(message).doc,index=>callback.current?.(index));},[message.text,noteId]);
-  return x.jsx('div',{ref:node,className:'message-body im-rich-display','data-selecting':selecting?'true':undefined});
-});
-
-/* Preserve stored appearance metadata; unsupported artwork falls back only in the view. */
-function imVisibleArtwork(value) {
-  return value === "garden" ? "garden" : "classic"
-}
-
-function readNoteMessages(note) {
-  return imFormat.readMessages(note)
-}
-const imEditorSettings = new WeakMap;
-
-function readEditorSettings(note) {
-  const raw = imFormat.readSettings(note);
-  if (imEditorSettings.has(raw)) return imEditorSettings.get(raw);
-  const normalized = imPinSettings(raw);
-  const bubbleThemes = ["spring", "sky", "mint", "lime", "lavender", "rose", "amber", "forest", "midnight",
-    "cobalt", "royal", "iris"
-  ];
-  const backgroundThemes = ["cloud", "pearl", "mist", "seafoam", "sand", "blush", "lilac"];
-  const bubbleTheme = normalized.bubbleTheme ?? normalized.theme;
-  const result = {
-    ..._a,
-    ...normalized,
-    bubbleTheme: bubbleThemes.includes(bubbleTheme) ? bubbleTheme : _a.bubbleTheme,
-    backgroundTheme: backgroundThemes.includes(normalized.backgroundTheme) ? normalized.backgroundTheme : _a
-      .backgroundTheme,
-    wallpaper: typeof normalized.wallpaper == "boolean" ? normalized.wallpaper : _a.wallpaper,
-    artwork: typeof normalized.artwork === "string" ? normalized.artwork : "classic",
-    reactionOrder: Array.isArray(normalized.reactionOrder) ? normalized.reactionOrder.filter($ => typeof $ ==
-      "string") : _a.reactionOrder,
-    deletedEmojis: Array.isArray(normalized.deletedEmojis) ? normalized.deletedEmojis.filter($ => typeof $ ===
-      "string") : []
-  };
-  imEditorSettings.set(raw, result);
-  return result
-}
-
-function messageDayKey(timestamp) {
-  const date = timestamp ? new Date(timestamp) : null;
-  return !date || Number.isNaN(date.valueOf()) ? "earlier" :
-    `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
-}
-
-function messageDayLabel(timestamp) {
-  if (!timestamp || Number.isNaN(new Date(timestamp).valueOf())) return "Earlier";
-  const date = new Date(timestamp);
-  const today = new Date;
-  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).valueOf();
-  const messageDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).valueOf();
-  return messageDayStart === todayStart ? "Today" : messageDayStart === todayStart - 864e5 ? "Yesterday" : new Intl
-    .DateTimeFormat(void 0, {
-      month: "short",
-      day: "numeric",
-      year: date.getFullYear() === today.getFullYear() ? void 0 : "numeric"
-    }).format(date)
-}
-
-function messageTimeLabel(timestamp) {
-  return !timestamp || Number.isNaN(new Date(timestamp).valueOf()) ? "" : new Intl.DateTimeFormat(void 0, {
-    hour: "numeric",
-    minute: "2-digit"
-  }).format(new Date(timestamp))
-}
-
-/* IM timeline, interactions, and composer wired to the host note. */
-function ImEditor() {
-  imUseControlTouchProtection();
-  const phoneInput = () => window.matchMedia("(pointer:coarse) and (hover:none)").matches;
-  const menuRef = dt.useRef(null);
-  const menuPress = dt.useRef(false);
-  const touchStart = dt.useRef(null);
-  const migrationAttempts = dt.useRef(null);
-  const [pinView, setPinView] = dt.useState(false);
-  const [saveError, setSaveError] = dt.useState("");
-  const [sessionRevision, refreshSessions] = dt.useState(0);
-  const sessionRef = dt.useRef(null);
-  const contextReceiver = dt.useRef(null);
-  if (!sessionRef.current) sessionRef.current = new ImNoteSessions(() => refreshSessions(v => v + 1));
-  const sessions = sessionRef.current;
-  const [formatError, setFormatError] = dt.useState(null);
-  const [emojiDeleteMode, setEmojiDeleteMode] = dt.useState(false);
-  const [emojiEditMode, setEmojiEditMode] = dt.useState(false);
-  const [emojiEdit, setEmojiEdit] = dt.useState(null);
-  const [searchOpen, setSearchOpen] = dt.useState(false);
-  const [moreOpen, setMoreOpen] = dt.useState(false);
-  const [trashOpen, setTrashOpen] = dt.useState(false);
-  const [dateOpen, setDateOpen] = dt.useState(false);
-  dt.useEffect(() => {
-    if (!searchOpen) setDateOpen(false)
-  }, [searchOpen]);
-  dt.useEffect(() => {
-    const close = () => {
-      setSearchOpen(false), setMoreOpen(false), setAppearanceOpen(false), setArrangingTags(false)
-    };
-    const key = e => {
-      if (e.defaultPrevented) return;
-      if (e.key === "Escape") {
-        close();
-        setMessageMenu(null);
-        rememberSelection(new Set)
-      }
-    };
-    const outside = e => {
-      if (!e.target.closest(".message-tools")) close()
-    };
-    window.addEventListener("keydown", key);
-    window.addEventListener("pointerdown", outside);
-    return () => {
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("pointerdown", outside)
+  }
+  imApplyNoteNative(s.note, note);
+  s.lastHostText = note.content?.text || '';
+  s.deleted = !!note.deleted;
+  if (s.deleted) {
+    imCancelQueuedNoteSaves(note.uuid);
+    renderNotice();
+    renderCapture();
+    return;
+  }
+  if (signature !== incoming) {
+    const rebased = imRebaseQueuedNote(s.note.uuid, note);
+    if (s.pending && !s.remote) {
+      s.nativeRepair = true;
+      if (!rebased && active === s) safeRun(() => persist(s));
     }
-  }, []);
-  const [noteMessages, setNoteMessages] = dt.useState([]);
-  const [editorSettings, setEditorSettings] = dt.useState(_a);
-  const [draftText, setDraftText] = dt.useState("");
-  const [reply, setReply] = dt.useState(null);
-  const replyCache = dt.useRef(new Map);
-  const [noteReady, setNoteReady] = dt.useState(false);
-  const [searchQuery, setSearchQuery] = dt.useState("");
-  const [tagFilter, setTagFilter] = dt.useState(null);
-  const [messageMenu, setMessageMenu] = dt.useState(null);
-  const [editingId, setEditingId] = dt.useState(null);
-  const [editingText, setEditingText] = dt.useState("");
-  const [selectedIds, setSelection] = dt.useState(new Set);
-  const rememberSelection = update => {
-    const uuid = noteRef.current?.uuid;
-    setSelection(previous => {
-      const next = typeof update === "function" ? update(previous) : update;
-      if (uuid) imRememberSelection(uuid, next, composerRef.current);
-      return next
-    })
-  };
-  const [appearanceOpen, setAppearanceOpen] = dt.useState(false);
-  const [arrangingTags, setArrangingTags] = dt.useState(false);
-  const [newEmoji, setNewEmoji] = dt.useState("");
-  const [loadingTimedOut, setLoadingTimedOut] = dt.useState(false);
-  const noteRef = dt.useRef(null);
-  const draftCache = dt.useRef(new Map);
-  const sending = dt.useRef(new Map);
-  const inputRef = dt.useRef(null);
-  const messageListRef = dt.useRef(null);
-  const composerRef = dt.useRef(null);
-  const holdTimer = dt.useRef(null);
-  const suppressMessageClick = dt.useRef(false);
-  const saveTracked = (note, options) => {
-    const uuid = note.uuid;
-    const draft = imFormat.readDraft(note);
-    const savedReply = imFormat.readReply(note);
-    const sendingId = sending.current.get(uuid)?.id;
-    const sentIncluded = sendingId && readNoteMessages(note).some(message => message.id === sendingId);
-    const promise = sessions.persist(note, options);
-    promise.then(() => {
-      if (sessions.paused(uuid)) return;
-      if (draftCache.current.get(uuid) === draft) draftCache.current.delete(uuid);
-      if (JSON.stringify(replyCache.current.get(uuid)) === JSON.stringify(savedReply)) replyCache.current
-        .delete(uuid);
-      const sent = sending.current.get(uuid);
-      if (sent && sent.id === sendingId && sentIncluded) {
-        sending.current.delete(uuid);
-        if (!sent.newerDraft && draftCache.current.get(uuid) === sent.text) draftCache.current.delete(uuid);
-        if (noteRef.current?.uuid === uuid) {
-          setDraftText(value => !sent.newerDraft && value === sent.text ? draft : value);
-          setReply(value => JSON.stringify(value) === JSON.stringify(sent.reply) ? savedReply : value)
-        }
-      }
-    }, () => {});
-    return promise
-  };
-  const resizeComposer = () => imResizeVisualComposer(inputRef.current);
-  const composerHasText = text => inputRef.current?.imRich?.hasText(text) ?? imMarkdown.hasText(text);
-  const workingDraft = note => {
-    const cached = draftCache.current.get(note.uuid);
-    const sent = sending.current.get(note.uuid);
-    return cached !== undefined && !(sent && !sent.newerDraft && sent.text === cached && readNoteMessages(note)
-      .some(message => message.id === sent.id)) ? cached : imFormat.readDraft(note)
-  };
-  const titleEdit = sessions.titleFor(noteRef.current?.uuid);
-  dt.useEffect(() => {
-    sessions.notify = () => refreshSessions(v => v + 1);
-    const h = R => {
-      var B;
-      if (R.isMetadataUpdate === true) {
-        sessions.metadata(R);
-        return
-      }
-      R = sessions.receive(R);
-      if (!R) return;
-      if (noteRef.current?.uuid !== R.uuid) {
-        migrationAttempts.current = null;
-        setSaveError("");
-        setTrashOpen(false);
-      }
-      R.content && (((B = noteRef.current) == null ? void 0 : B.uuid) !== R.uuid && (setDraftText(draftCache
-          .current.get(R.uuid) ?? imFormat.readDraft(R)), setPinView(false), setSearchQuery(""),
-        setTagFilter(null), setDateOpen(false), setSelection(imRestoreSelection(R.uuid, readNoteMessages(
-          R), composerRef.current)), setEditingId(sessions.editFor(R.uuid)?.id || null), setEditingText(
-          sessions.editFor(R.uuid)?.text || ""), setAppearanceOpen(false), setArrangingTags(false),
-        setSearchOpen(false), setMoreOpen(false)), noteRef.current = R, setDraftText(draftCache.current
-        .get(R.uuid) ?? imFormat.readDraft(R)), setReply(replyCache.current.has(R.uuid) ? replyCache
-        .current.get(R.uuid) : imFormat.readReply(R)), (() => {
-        const document = imFormat.inspect(R.content.text);
-        setFormatError(document.kind === "damaged" ? {
-          ...document,
-          proposal: imFormat.recover(R.content.text)
-        } : null);
-        const messages = readNoteMessages(R);
-        const settings = readEditorSettings(R);
-        setSelection(previous => {
-          if (!previous.size) return previous;
-          const ids = new Set(messages.map(message => message.id));
-          const kept = new Set([...previous].filter(id => ids.has(id)));
-          if (kept.size === previous.size) return previous;
-          imRememberSelection(R.uuid, kept, composerRef.current);
-          return kept
-        });
-        setNoteMessages(messages), setEditorSettings(settings);
-        if (document.kind !== "damaged" && (!imFormat.isCurrent(R, messages, settings) || (draftCache
-              .current.has(R.uuid) && workingDraft(R) !== imFormat.readDraft(R)) || replyCache.current
-            .has(R.uuid))) {
-          const signature = {
-            text: R.content.text,
-            settings: JSON.stringify(settings),
-            draft: workingDraft(R),
-            reply: JSON.stringify(replyCache.current.get(R.uuid))
-          };
-          const previous = migrationAttempts.current;
-          if (!previous || Object.keys(signature).some(key => previous[key] !== signature[key])) {
-            migrationAttempts.current = signature;
-            if (document.kind === "portable" || imFormat.serialize(messages) === (R.content.text ??
-              "")) {
-              imFormat.write(R, messages, settings, workingDraft(R), replyCache.current.has(R.uuid) ?
-                replyCache.current.get(R.uuid) : imFormat.readReply(R));
-              saveTracked(R)
-            } else setSaveError(
-              "Note formatting could not be recovered. Your original text has been left unchanged.")
-          }
-        }
-      })(), setNoteReady(imFormat.inspect(R.content.text).kind !== "damaged"), setLoadingTimedOut(false))
-    };
-    contextReceiver.current = h;
-    return gf.add(h), yf && h(yf), () => {
-      gf.delete(h);
-      contextReceiver.current = null;
-      sessions.notify = () => {};
-      noteRef.current = null
+  }
+  if (!s.dirty && !s.pending && !s.error) imNoteReceived(s.note);
+}
+
+function receive(note, force = false) {
+  if (!note || !note.uuid) return;
+  if (active && active.note.uuid !== note.uuid && !note.isMetadataUpdate) closeTrash(false);
+  if (active && (active.note.uuid !== note.uuid || !note.isMetadataUpdate && active.note.content.text !== (note
+      .content?.text || '') && !knownSessionText(active, note.content?.text || ''))) {
+    boardDrag.reset();
+    boardMotion.reset();
+  }
+  if (note.isMetadataUpdate === true) {
+    const s = active?.note.uuid === note.uuid ? active : retainedSessions.get(note.uuid);
+    if (s) imNoteMetadataReceived(s.note, note);
+    return;
+  }
+  if (active?.note.uuid === note.uuid && !force) {
+    const s = active,
+      text = note.content?.text || '';
+    if (s.note.content?.text === text || ((s.pending || s.error) && knownSessionText(s, text))) {
+      receiveNativeFields(s, note);
+      return;
     }
-  }, []), dt.useEffect(() => {
-    if (noteReady) return;
-    const h = window.setTimeout(() => setLoadingTimedOut(true), 3500);
-    return () => window.clearTimeout(h)
-  }, [noteReady]), dt.useEffect(() => {
-    const h = () => setMessageMenu(null);
-    return window.addEventListener("pointerdown", h), () => window.removeEventListener("pointerdown", h)
-  }, []);
-  const saveCurrentMessages = note => {
-    setNoteMessages(readNoteMessages(note));
-    setEditorSettings(readEditorSettings(note));
-    return saveTracked(note);
+    const editing = modalState?.uuid === note.uuid && cardEditChanged();
+    if (s.pending || s.error || s.dirty || s.captureStarted != null || editing || s.titleEntry) {
+      s.remote = note;
+      imCancelQueuedNoteSaves(note.uuid);
+      flushCapture(s);
+      retainedSessions.set(note.uuid, s);
+      renderNotice();
+      return;
+    }
+  }
+  const previous = active;
+  if (previous?.titleEntry) retainedSessions.set(previous.note.uuid, previous);
+  if (previous) {
+    previous.view.scroll = viewport.scrollTop;
+    viewMemory.set(previous.note.uuid, previous.view);
+    stashEdit();
+    if (previous.note.uuid !== note.uuid) {
+      flushCapture(previous);
+      flushCardEdit();
+    }
+  }
+  closeModal(true);
+  if (previous?.note.uuid !== note.uuid) revealedCardSpoilers.clear();
+  hideMenu();
+  dateOpen = false;
+  $('date-panel').replaceChildren();
+  if (force) {
+    const discarded = retainedSessions.get(note.uuid) || previous;
+    if (discarded?.note.uuid === note.uuid) {
+      discarded.discarded = true;
+      clearTimeout(discarded.captureTimer);
+      imCancelQueuedNoteSaves(note.uuid);
+      retainedSessions.delete(note.uuid);
+    }
+    for (const [key, entry] of unfinishedEdits)
+      if (entry.noteId === note.uuid) unfinishedEdits.delete(key);
+  }
+  const retained = !force && retainedSessions.get(note.uuid);
+  if (retained) {
+    active = retained;
+    imNoteUnconfirmed(retained.note);
+    const text = note.content?.text || '';
+    if (knownSessionText(retained, text)) receiveNativeFields(retained, note);
+    else {
+      retained.remote = note;
+      imCancelQueuedNoteSaves(note.uuid);
+    }
+    $('search').value = retained.view.query;
+    renderAll();
+    viewport.scrollTop = retained.view.scroll || 0;
+    scheduleWindow();
+    if (retained.cardSavePending && writable(retained)) {
+      if (retained.pending) retained.retryCardOnReturn = true;
+      else safeRun(() => persist(retained));
+    }
+    safeRun(() => applyTransferMarks(retained));
+    return;
+  }
+  const parsed = imFormat.inspect(note.content?.text);
+  const s = {
+    note,
+    messages: imFormat.readMessages(note),
+    settings: imFormat.readSettings(note),
+    draft: imFormat.readDraft(note),
+    reply: imFormat.readReply(note),
+    damaged: parsed.kind === 'damaged',
+    plain: parsed.kind === 'plain' && !!note.content?.text,
+    deleted: !!note.deleted,
+    view: newView(note.uuid),
+    pending: 0,
+    revision: 0,
+    error: '',
+    remote: null,
+    intents: new Set(),
+    demo: !!note.mosaicDemo,
+    captureValue: imFormat.readDraft(note),
+    captureOriginal: imFormat.readDraft(note),
+    captureRevision: 0,
+    captureStarted: null,
+    captureTimer: 0,
+    submission: null,
+    composing: false,
+    submitAfterComposition: null,
+    dirty: false,
+    discarded: false,
+    lastHostText: note.content?.text || '',
+    lastAck: null,
+    nativeRepair: false
   };
-  const saveMessages = (h, R = editorSettings, draft, pendingReply) => {
-    const B = noteRef.current;
-    if (!(B != null && B.content) || imFormat.inspect(B.content.text).kind === "damaged") return;
-    if (!sessions.canWrite(B)) return sessions.persist(B);
-    R = imPinSettings(R, h);
-    imFormat.write(B, h, R, draft === undefined ? imFormat.readDraft(B) : draft, pendingReply === undefined ?
-      imFormat.readReply(B) : pendingReply);
-    return saveCurrentMessages(B);
-  };
-  const changeSettings = h => saveMessages(noteMessages, {
-    ...editorSettings,
-    ...h
+  const valid = new Set(s.messages.map(m => m.id));
+  s.view.selected = new Set([...s.view.selected].filter(id => valid.has(id)));
+  if (s.view.selected.size) s.view.selecting = true;
+  active = s;
+  dateOpen = false;
+  $('date-panel').replaceChildren();
+  imNoteReceived(note);
+  $('search').value = s.view.query;
+  viewport.scrollTop = 0;
+  renderAll();
+  viewport.scrollTop = s.view.scroll || 0;
+  scheduleWindow();
+  if (force && writable(s) && imNoteSavePending(note.uuid)) safeRun(() => persist(s));
+  safeRun(() => applyTransferMarks(s));
+}
+
+function writable(s = active) {
+  return !!s && s === active && !s.discarded && !s.damaged && !s.deleted && !s.plain && !s.remote;
+}
+
+function persist(s, options) {
+  if (!writable(s)) return Promise.reject(new Error('Saving is paused. The original note has been kept.'));
+  const revision = ++s.revision,
+    submitted = {
+      text: s.note.content.text,
+      native: imNoteNativeSignature(s.note)
+    };
+  s.pending++;
+  s.dirty = true;
+  s.error = '';
+  retainedSessions.set(s.note.uuid, s);
+  renderStatus();
+  renderNotice();
+  const promise = s.demo ? Promise.resolve() : imPersistNote(s.note, options);
+  return promise.then(() => {
+    if (s.discarded) return;
+    const confirmed = imConfirmedNote?.note === s.note ? imConfirmedNote.snapshot : null;
+    s.lastAck = confirmed ? {
+      text: confirmed.text,
+      native: imNoteNativeSignature(confirmed.item)
+    } : submitted;
+    if (s.remote) return;
+    if (revision === s.revision) {
+      s.error = '';
+      s.dirty = false;
+      s.nativeRepair = false;
+      s.cardSavePending = false;
+      if (!s.titleEntry) retainedSessions.delete(s.note.uuid);
+    }
+    for (const intent of [...s.intents])
+      if (intent.revision <= revision) {
+        s.intents.delete(intent);
+        intent.finish();
+      }
+    if (active === s) safeRun(() => applyTransferMarks(s));
+  }, error => {
+    if (!s.discarded && revision === s.revision) {
+      s.error = 'Saving was not confirmed. Keep this editor open and retry. Your text is still here.';
+      s.dirty = true;
+      retainedSessions.set(s.note.uuid, s);
+    }
+    throw error;
+  }).finally(() => {
+    s.pending--;
+    if (!s.pending && !s.dirty && !s.error && !s.remote && !s.titleEntry) retainedSessions.delete(s.note.uuid);
+    if (active === s) {
+      renderStatus();
+      renderNotice();
+      if (!s.pending && s.retryCardOnReturn) {
+        s.retryCardOnReturn = false;
+        if (s.cardSavePending && writable(s)) safeRun(() => persist(s));
+      }
+    }
   });
-  const focusComposer = () => requestAnimationFrame(() => {
-    var h;
-    return (h = inputRef.current) == null ? void 0 : h.focus()
+}
+
+function update(s, change, redraw = true) {
+  if (!writable(s)) throw new Error('Saving is paused. Your original note is unchanged.');
+  boardDrag.cancel(false);
+  const previousIds = redraw ? new Set(s.messages.map(m => m.id)) : null;
+  const added = redraw && change.messages ? change.messages.filter(m => !previousIds.has(m.id)).map(m => m.id) :
+[];
+  const before = added.length ? boardMotion.snapshot(mounted) : null;
+  if (added.length) boardMotion.queue(added);
+  const messages = change.messages ?? s.messages,
+    settings = change.settings ?? s.settings;
+  const captureChanged = takeCapture(s);
+  const draft = Object.hasOwn(change, 'draft') ? change.draft : captureChanged ? s.captureValue : s.draft,
+    reply = Object.hasOwn(change, 'reply') ? change.reply : s.reply;
+  if (change.trash) {
+    if (!imFormat.writeTrash(s.note, change.trash.ids, change.trash.action, draft, reply)) {
+      if (!captureChanged) return Promise.resolve();
+      imFormat.write(s.note, messages, settings, draft, reply);
+    }
+  } else imFormat.write(s.note, messages, settings, draft, reply);
+  Object.assign(s, {
+    messages: change.trash || messages !== s.messages ? imFormat.readMessages(s.note) : s.messages,
+    settings: imFormat.readSettings(s.note),
+    draft: imFormat.readDraft(s.note),
+    reply: imFormat.readReply(s.note)
   });
-  const persistDraft = value => {
-    const note = noteRef.current;
-    if (!note || note.deleted || imFormat.inspect(note.content?.text).kind === 'damaged') return;
-    imFormat.write(note, readNoteMessages(note), imFormat.readSettings(note), value);
-    if (sessions.paused(note.uuid)) {
-      sessions.holdDraft(note);
+  const promise = persist(s);
+  if (s === active) {
+    if (redraw) {
+      renderAll(!!before);
+      if (before) boardMotion.move(before, mounted);
+    } else renderCapture();
+  }
+  return promise;
+}
+
+function retrySave() {
+  if (active && !flushCapture()) safeRun(() => persist(active));
+}
+
+function renderStatus() {
+  const node = $('save-status'),
+    s = active;
+  const text = saveFeedback.update(s?.note.uuid, !!s?.pending || s?.captureStarted != null, !!(s?.error || s
+    ?.remote || s?.damaged || s?.deleted || s?.view.selecting));
+  node.classList.add('ui-save-feedback');
+  node.classList.toggle('saving', text === 'Saving…');
+  node.textContent = s?.demo ? 'Preview · not saved' : text;
+  node.hidden = !node.textContent;
+  node.title = text === 'Saved' ? 'Accepted by Standard Notes' : '';
+}
+
+function renderNotice() {
+  const box = $('notice');
+  box.replaceChildren();
+  const s = active;
+  if (trashView && s) trashView.update(imFormat.readTrash(s.note), writable(s));
+  box.hidden = true;
+  if (!s) return;
+  let text = '';
+  if (s.damaged) text =
+    'Saving is paused: this is not a valid format-3 note. The original text is unchanged. Format-2 notes belong in IM-style-editor Archive.';
+  else if (s.deleted) text = 'This note is deleted. Restore it in Standard Notes before editing.';
+  else if (s.remote) text =
+    'Standard Notes sent a different version while you had unsaved changes. Saving is paused so neither version is silently overwritten.';
+  else if (s.plain) text =
+    'This is an ordinary plain-text note. Convert it to the shared card format before editing.';
+  else if (s.error) text = s.error;
+  if (!text) return;
+  box.hidden = false;
+  box.append(el('span', '', text));
+  if (s.error && !s.remote) box.append(button('Retry save', null, retrySave, ''));
+  if (s.plain) box.append(button('Use card format', null, () => confirmAction('Use the shared card format?',
+    'Your existing text will become cards. Mosaic and the current IM editor will both be able to open this note.',
+    'Convert note', () => {
+      s.plain = false;
+      return update(s, {});
+    }), ''));
+  if (s.damaged || s.remote || s.error) box.append(button('Review text', null, () => recoveryDialog(s), ''));
+}
+
+/* Board composer, draft checkpoints, and submission. */
+function renderCapture() {
+  const s = active,
+    field = $('capture-input');
+  if (s?.captureStarted == null || s.titleEntry) {
+    const value = MosaicModel.normalized(s?.titleEntry?.text ?? s?.captureValue ?? '');
+    captureEditor?.setContext((s?.note.uuid || '') + ':' + (s?.titleEntry?.id || 'capture'), value, !!s
+      ?.titleEntry);
+  }
+  field.setAttribute('aria-label', s?.titleEntry ? 'Title' : 'Take a note');
+  field.placeholder = s?.titleEntry ? 'Write a title…' : 'Take a note…';
+  field.disabled = !writable();
+  scheduleWindow();
+  const quote = $('capture-reply');
+  quote.replaceChildren();
+  quote.hidden = !s?.reply && !s?.titleEntry;
+  if (s?.titleEntry) {
+    const source = s.messages.find(m => m.id === s.titleEntry.id);
+    quote.append(el('strong', '', 'Title for card'), el('span', 'inline-quote', source ? imMarkdown.snippet(source)
+      .slice(0, 160) || 'Card' : 'Card'), button('Cancel title entry', 'close', () => {
+      s.titleEntry = null;
+      if (!s.dirty && !s.pending) retainedSessions.delete(s.note.uuid);
+      renderCapture();
+    }, 'icon-button'));
+  } else if (s?.reply) {
+    const text = button('Show quoted card', null, () => jumpTo(s.reply), 'inline-quote');
+    text.textContent = imMarkdown.snippet(s.reply).replace(/\s+/g, ' ').slice(0, 160) || 'Quoted message';
+    quote.append(text, button('Cancel reply', 'close', () => safeRun(() => update(s, {
+      reply: null
+    }, false)), 'icon-button danger'));
+  }
+}
+
+function inputCapture() {
+  const s = active;
+  if (!writable(s)) return;
+  if (s.titleEntry) {
+    s.titleEntry.text = captureEditor.value();
+    return;
+  }
+  s.captureRevision++;
+  if (s.captureStarted == null) {
+    s.captureStarted = Date.now();
+    renderStatus();
+  }
+  scheduleCaptureSave(s);
+}
+
+function scheduleCaptureSave(s) {
+  clearTimeout(s.captureTimer);
+  if (s.composing) return;
+  const delay = Math.min(imDraftIdleMs, s.captureStarted + imDraftCheckpointMs - Date.now());
+  s.captureTimer = setTimeout(() => flushCapture(s), Math.max(0, delay));
+}
+
+function captureText(s) {
+  if (s.captureStarted == null) return s.captureValue;
+  const value = captureEditor.value();
+  return value === MosaicModel.normalized(s.captureOriginal) ? s.captureOriginal : value;
+}
+
+function takeCapture(s) {
+  if (s !== active || s?.captureStarted == null) return false;
+  s.captureValue = captureText(s);
+  clearTimeout(s.captureTimer);
+  s.captureStarted = null;
+  return true;
+}
+
+function flushCapture(s = active) {
+  if (!takeCapture(s)) return;
+  if (s.captureValue === s.draft) {
+    renderStatus();
+    return;
+  }
+  // Keep the latest local draft available in conflict review without sending
+  // it over a different host version. Normal checkpoints use the save queue.
+  imFormat.write(s.note, s.messages, s.settings, s.captureValue, s.reply);
+  s.draft = imFormat.readDraft(s.note);
+  if (writable(s)) {
+    safeRun(() => persist(s));
+    return true;
+  } else {
+    s.dirty = true;
+    retainedSessions.set(s.note.uuid, s);
+  }
+}
+
+function submitCapture(s = active, tag = s?.view.tag) {
+  if (s?.titleEntry) {
+    if (s.composing) {
+      s.submitAfterComposition = {
+        title: true
+      };
       return Promise.resolve();
     }
-    return saveTracked(note, {
-      draft: true
-    })
+    return submitTitle(s);
+  }
+  if (!writable(s) || s.submission) return Promise.resolve();
+  if (s.composing) {
+    s.submitAfterComposition = {
+      tag
+    };
+    return Promise.resolve();
+  }
+  const text = captureText(s),
+    revision = s.captureRevision;
+  if (!captureEditor.hasText(MosaicModel.normalized(text))) return Promise.resolve();
+  const tags = tag && tag !== '__untagged__' ? [tag] : [];
+  const message = {
+    id: imFormat.newId(),
+    text,
+    reactions: tags,
+    createdAt: new Date().toISOString(),
+    ...(s.reply ? {
+      replyTo: s.reply
+    } : {})
   };
-  const submitComposer = async () => {
-    if (selectedIds.size) return;
-    if (titleEdit) {
-      saveTitle();
-      return
-    }
-    if (editingId) {
-      saveMessageEdit();
-      return
-    }
-    const note = noteRef.current;
-    const text = draftText;
-    if (!note || !sessions.canWrite(note) || !composerHasText(text) || sending.current.has(note.uuid)) return;
-    const sentReply = imFormat.readReply(note);
-    sending.current.set(note.uuid, {
-      text,
-      id: null,
-      reply: sentReply
+  s.submission = {
+    id: message.id,
+    text,
+    revision
+  };
+  s.locatedId = message.id;
+  setTimeout(() => {
+    if (s.locatedId === message.id) s.locatedId = null;
+  }, 2200);
+  // Reveal the card just captured, including when a search or pins-only view
+  // would otherwise hide it. Its active emoji filter still supplies the label.
+  if (s.view.query && !text.toLocaleLowerCase().includes(s.view.query.toLocaleLowerCase())) {
+    s.view.query = '';
+    $('search').value = '';
+  }
+  s.view.pinned = false;
+  let saving;
+  try {
+    saving = update(s, {
+      messages: [...s.messages, message],
+      draft: '',
+      reply: null
     });
-    try {
-      if (noteRef.current?.uuid !== note.uuid) {
-        sending.current.delete(note.uuid);
-        return
+  } catch (error) {
+    s.submission = null;
+    throw error;
+  }
+  const placed = layout.byId?.get(message.id);
+  if (placed) {
+    const origin = board.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
+    viewport.scrollTo({
+      top: Math.max(0, origin + placed.y - 64),
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    });
+    scheduleWindow();
+    requestAnimationFrame(() => mounted.get(message.id)?.classList.add('located'));
+  }
+  s.intents.add({
+    revision: s.revision,
+    finish: () => {
+      s.submission = null;
+      if (s.captureRevision === revision) {
+        s.captureValue = '';
+        s.captureOriginal = '';
+      } else s.captureOriginal = s.captureValue;
+      if (active === s) renderCapture();
+    }
+  });
+  return saving;
+}
+
+function beginTitle(id) {
+  const s = active,
+    source = s?.messages.find(m => m.id === id);
+  if (!source || !writable(s)) return;
+  if (s.titleEntry && s.titleEntry.id !== id) {
+    hideMenu();
+    notify('Finish or cancel the current title entry first.');
+    return;
+  }
+  flushCapture(s);
+  if (!s.titleEntry) s.titleEntry = {
+    id,
+    text: imFormat.title(source),
+    original: imFormat.title(source),
+    pending: false
+  };
+  retainedSessions.set(s.note.uuid, s);
+  hideMenu();
+  renderCapture();
+  $('capture-input').focus();
+}
+
+function submitTitle(s) {
+  const entry = s.titleEntry;
+  if (!writable(s) || !entry || entry.pending) return Promise.resolve();
+  const source = s.messages.find(m => m.id === entry.id),
+    text = entry.text;
+  if (!source || imFormat.title(source) !== entry.original && imFormat.title(source) !== entry.submitted)
+  throw new Error('This title changed. Your entry is retained; review before saving.');
+  entry.pending = true;
+  entry.submitted = text.trim() ? text : '';
+  const saving = update(s, {
+    messages: s.messages.map(m => m.id === entry.id ? imFormat.editMessage(m, m.text, text) : m)
+  });
+  s.intents.add({
+    revision: s.revision,
+    finish: () => {
+      entry.pending = false;
+      entry.original = text.trim() ? text : '';
+      if (s.titleEntry === entry && entry.text === text) s.titleEntry = null;
+      if (active === s) renderCapture();
+    }
+  });
+  return saving.catch(error => {
+    entry.pending = false;
+    throw error;
+  });
+}
+
+/* Board rendering, filters, selection, and pinning. */
+const mountedHeadings = new Map();
+
+function canReorderBoard(s = active) {
+  return writable(s) && s.settings.mosaicBoardView !== 'date';
+}
+
+function renderTags() {
+  const box = $('tag-filters');
+  box.replaceChildren();
+  if (!active) return;
+  const s = active;
+  const add = (tag, label, icon) => {
+    const node = button(label, icon, () => {
+      s.view.tag = s.view.tag === tag ? '' : tag;
+      s.view.scroll = 0;
+      viewport.scrollTop = 0;
+      searchOpen = false;
+      renderAll();
+    }, 'tag-chip' + (tag === '__untagged__' ? ' untagged' : ''));
+    if (!icon) {
+      node.replaceChildren(el('span', '', tag ? label : 'All'));
+    }
+    node.setAttribute('aria-label', tag === '__untagged__' ? 'Untagged cards' : tag ? 'Filter by ' + tag :
+      'All tags');
+    node.setAttribute('aria-pressed', String(s.view.tag === tag));
+    box.append(node);
+  };
+  add('', 'All tags');
+  const tags = MosaicModel.tags(s.messages, s.settings),
+    pos = Number.isInteger(s.settings.untaggedPosition) ? Math.max(0, Math.min(tags.length, s.settings
+      .untaggedPosition)) : tags.length;
+  tags.splice(pos, 0, '__untagged__');
+  for (const tag of tags) add(tag, tag, tag === '__untagged__' ? 'untagged' : null);
+}
+
+function renderAll(inserting = false) {
+  boardDrag.cancel(false);
+  const s = active;
+  renderAppearance();
+  renderStatus();
+  renderNotice();
+  if (trashView) return;
+  renderCapture();
+  renderTags();
+  $('welcome').hidden = !!s;
+  $('more-button').disabled = !s;
+  $('search-button').disabled = !s;
+  $('pinned-filter').disabled = !s;
+  $('search').disabled = !s;
+  $('pinned-filter').setAttribute('aria-pressed', String(!!s?.view.pinned));
+  renderSearchControls();
+  refreshEditorMetadata();
+  $('app').classList.toggle('selection-mode', !!s?.view.selecting);
+  rebuildLayout(inserting);
+  renderSelection();
+}
+
+function renderAppearance() {
+  const root = document.documentElement,
+    {
+      palette,
+      fontSize,
+      cardBackdrop
+    } = MosaicModel.appearance(active?.settings),
+    font = MosaicModel.fontSizes[fontSize];
+  const scale = typeof active?.settings.scale === 'number' && Number.isFinite(active.settings.scale) && active
+    .settings.scale > 0 ? active.settings.scale : 1.12;
+  root.style.setProperty('--scale', String(scale));
+  root.style.setProperty('--paragraph-gap', imParagraphSpacing.style(active?.settings)['--paragraph-gap']);
+  if (root.dataset.mosaicPalette !== palette) root.dataset.mosaicPalette = palette;
+  if (root.dataset.mosaicFontSize !== fontSize) root.dataset.mosaicFontSize = fontSize;
+  if (root.dataset.mosaicCardBackdrop !== cardBackdrop) root.dataset.mosaicCardBackdrop = cardBackdrop;
+  for (const [key, value] of Object.entries(font))
+    if (typeof value === 'number') {
+      const name = '--type-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase()),
+        next = value + 'px';
+      if (root.style.getPropertyValue(name) !== next) root.style.setProperty(name, next);
+    }
+}
+
+function rebuildLayout(inserting = false) {
+  const anchor = inserting ? null : findAnchor();
+  layout = active ? MosaicModel.layout(active.messages, active.settings, Math.max(1, board.clientWidth), active
+      .view.query, active.view.tag, active.view.pinned, active.view.selecting, boardPreviewRatio, boardPinnedRatio
+      ) : {
+      items: [],
+      headings: [],
+      height: 0,
+      count: 0
+    };
+  board.style.height = layout.height + 'px';
+  board.replaceChildren();
+  mounted.clear();
+  mountedHeadings.clear();
+  const filtered = active && (active.view.query || active.view.tag || active.view.pinned);
+  $('empty').hidden = !active || !!layout.count || active.damaged || !filtered;
+  if (anchor) {
+    const next = layout.byId?.get(anchor.id);
+    if (next) viewport.scrollTop += next.y - anchor.y;
+  }
+  renderWindow();
+}
+
+function reflowBoard() {
+  const s = active;
+  if (!s) return;
+  layout = MosaicModel.layout(s.messages, dragPreview?.session === s ? dragPreview.settings : s.settings, Math.max(
+      1, board.clientWidth), s.view.query, s.view.tag, s.view.pinned, s.view.selecting, boardPreviewRatio,
+    boardPinnedRatio);
+  board.style.height = layout.height + 'px';
+  renderWindow();
+}
+
+function refreshDateHeading({heading, node}) {
+  const control = node.firstElementChild,
+    {checked, path} = imDaySelection(heading.ids, active.view.selected);
+  control.setAttribute('aria-pressed', String(checked));
+  control.setAttribute('aria-label', `${checked ? 'Unselect' : 'Select'} all cards from ${control.firstElementChild.textContent}`);
+  control.title = checked ? 'Unselect this day' : 'Select this day';
+  control.querySelector('path').setAttribute('d', path);
+}
+
+function selectBoardDay({day, ids}) {
+  const view = active.view,
+    wasSelecting = view.selecting;
+  view.selected = imToggleDaySelection(ids, view.selected);
+  view.selecting = view.selected.size > 0;
+  searchOpen = false;
+  rememberSelection();
+  if (view.selecting !== wasSelecting) {
+    renderAll();
+    mountedHeadings.get(day)?.node.firstElementChild.focus({preventScroll: true});
+  } else {
+    refreshSelectionCards();
+    renderSelection();
+  }
+}
+
+function renderBoardHeadings(low, high) {
+  let start = 0, end = layout.headings.length;
+  while (start < end) {
+    const middle = (start + end) >> 1;
+    if (layout.headings[middle].y + 36 < low) start = middle + 1;
+    else end = middle;
+  }
+  const visible = new Set();
+  for (let i = start; i < layout.headings.length && layout.headings[i].y <= high; i++) {
+    const heading = layout.headings[i], key = heading.day ?? heading.label;
+    visible.add(key);
+    let entry = mountedHeadings.get(key);
+    if (!entry) {
+      const node = el('div', 'section-heading' + (heading.day ? ' board-date-heading' : ''), heading.label);
+      entry = {heading, node};
+      if (heading.day) {
+        const control = button('Select this day', null, () => selectBoardDay(heading), 'board-date-select');
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.innerHTML = '<circle cx="10" cy="10" r="8"></circle><path></path>';
+        control.replaceChildren(el('span', '', messageDayLabel(heading.timestamp)), svg);
+        node.append(control);
+        refreshDateHeading(entry);
       }
-      const currentDraft = imFormat.readDraft(note);
-      const message = {
-        id: Sf(),
-        text,
-        createdAt: new Date().toISOString(),
-        reactions: tagFilter && tagFilter !== imUntagged ? [tagFilter] : [],
-        ...(sentReply ? {
-          replyTo: sentReply
-        } : {})
-      };
-      sending.current.set(note.uuid, {
-        text,
-        id: message.id,
-        reply: sentReply
+      mountedHeadings.set(key, entry);
+      board.append(node);
+    }
+    entry.node.style.top = heading.y + 'px';
+  }
+  for (const [key, {node}] of mountedHeadings)
+    if (!visible.has(key)) {
+      node.remove();
+      mountedHeadings.delete(key);
+    }
+}
+
+function findAnchor() {
+  const top = viewport.getBoundingClientRect().top,
+    origin = board.getBoundingClientRect().top;
+  const item = MosaicModel.visible(layout, top - origin, top - origin + viewport.clientHeight).find(p => p.y +
+    origin + p.height > top && p.y + origin < top + viewport.clientHeight);
+  return item ? {
+    id: item.message.id,
+    y: item.y
+  } : null;
+}
+
+function scheduleWindow() {
+  if (!frame) frame = requestAnimationFrame(() => {
+    frame = 0;
+    renderWindow();
+  });
+}
+
+function renderWindow() {
+  const top = viewport.getBoundingClientRect().top - board.getBoundingClientRect().top,
+    low = top - 550,
+    high = top + viewport.clientHeight + 550,
+    fontSize = MosaicModel.appearance(active?.settings).fontSize;
+  renderBoardHeadings(low, high);
+  const visible = new Set(),
+    measurements = [];
+  for (const item of MosaicModel.visible(layout, low, high)) {
+    visible.add(item.message.id);
+    let node = mounted.get(item.message.id);
+    if (!node) {
+      node = cardNode(item.message, item.width);
+      mounted.set(item.message.id, node);
+      board.append(node);
+    }
+    node.classList.toggle('is-drag-placeholder', !!boardDrag.placeholder(item.message.id));
+    node.classList.toggle('is-compact', item.width < 230);
+    const geometry = item.width + ':' + fontSize + ':' + item.previewRatio + ':' + (active?.settings
+      .paragraphSpacing ?? 'medium');
+    Object.assign(node.style, {
+      width: item.width + 'px',
+      height: node.dataset.geometry === geometry ? item.height + 'px' : 'auto',
+      transform: `translate(${item.x}px,${item.y}px)`
+    });
+    if (node.dataset.geometry !== geometry) {
+      node.dataset.geometry = geometry;
+      node.style.removeProperty('--board-title-lines');
+      node.style.removeProperty('--board-body-lines');
+      measurements.push({
+        node,
+        item
       });
-      if (currentDraft === text) draftCache.current.set(note.uuid, text);
-      const saved = saveMessages([...readNoteMessages(note), message], readEditorSettings(note),
-        currentDraft === text ? '' : currentDraft, JSON.stringify(imFormat.readReply(note)) === JSON
-        .stringify(sentReply) ? null : imFormat.readReply(note));
-      if (!saved) throw new Error('Saving paused');
-      await saved;
-      if (noteRef.current?.uuid === note.uuid) {
-        requestAnimationFrame(() => {
-          resizeComposer();
-          inputRef.current?.focus({
-            preventScroll: true
-          })
-        })
-      }
-    } catch {
-      if (!sending.current.get(note.uuid)?.id) sending.current.delete(note.uuid)
     }
-  };
-  const updateMessage = (h, R, B = editorSettings) => saveMessages(noteMessages.map(ot => ot.id === h ? R(ot) :
-    ot), B);
-  dt.useEffect(() => {
-    if (!arrangingTags) {
-      setEmojiDeleteMode(false);
-      setEmojiEditMode(false);
-      setEmojiEdit(null)
+  }
+  for (const [id, node] of mounted)
+    if (!visible.has(id)) {
+      node.remove();
+      mounted.delete(id);
     }
-  }, [arrangingTags]);
-  const transfer = imUseTransfer({
-    noteRef: noteRef,
-    messages: noteMessages,
-    settings: editorSettings,
-    save: saveMessages,
-    clearFilters: () => {
-      setSearchQuery(""), setTagFilter(null), setDateOpen(false)
-    },
-    selected: selectedIds
-  });
-  const timer = imUseSilentTimer();
-  const statusClear = imUseStatusClear({
-    noteRef: noteRef,
-    messages: noteMessages,
-    save: saveMessages,
-    notify: transfer.notify
-  });
-  const merge = imUseMessageMerge({
-    noteRef: noteRef,
-    selected: selectedIds,
-    save: saveMessages,
-    select: rememberSelection,
-    notify: transfer.notify
-  });
-  const replyHighlight = imUseReplyHighlight(noteRef.current?.uuid);
-  const changeReply = value => {
-    const note = noteRef.current;
-    if (!note) return;
-    setReply(value);
-    replyCache.current.set(note.uuid, value);
-    saveMessages(readNoteMessages(note), readEditorSettings(note), undefined, value)?.catch(() => {});
-  };
-  const startReply = message => {
-    if (sessions.titleFor(noteRef.current?.uuid)) {
-      transfer.notify("Finish or cancel the current title entry first.");
-      setMessageMenu(null);
-      return;
-    }
-    setPinView(false);
-    cancelEdit();
-    changeReply(imReplySnapshot(message, noteRef.current.uuid));
-    setMessageMenu(null);
-    focusComposer();
-  };
-  const showReply = value => imShowReply({
-    reply: value,
-    messages: noteMessages,
-    noteId: noteRef.current?.uuid,
-    scroller: messageListRef,
-    composer: composerRef,
-    clearFilters: () => {
-      setSearchQuery("");
-      setTagFilter(null);
-      setDateOpen(false)
-    },
-    notice: transfer.notify,
-    highlight: replyHighlight.show
-  });
-  const jumpToDate = value => {
-    const target = imDateTarget(noteMessages, value);
-    if (!target) return false;
-    const noteId = noteRef.current?.uuid;
-    setSearchQuery("");
-    setTagFilter(null);
-    setPinView(false);
-    setSearchOpen(false);
-    setDateOpen(false);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (noteRef.current?.uuid !== noteId) return;
-      showReply(imReplySnapshot(target.message, noteId));
-      const notice = imDateJumpNotice(target);
-      if (notice) transfer.notify(notice)
-    }));
-    return true;
-  };
-  const restoreRecords = () => {
-    const note = noteRef.current;
-    if (!note || note.content.text !== formatError?.text) return;
-    try {
-      const restored = imFormat.restore(note);
-      noteRef.current = restored;
-      setNoteMessages(readNoteMessages(restored));
-      setEditorSettings(readEditorSettings(restored));
-      setFormatError(null);
-      setNoteReady(true);
-      saveTracked(restored)
-    } catch {
-      setSaveError("The records could not be restored. The complete original text has been kept.")
-    }
-  };
-  dt.useEffect(() => {
-    const h = R => {
-      if (pinView || selectedIds.size || phoneInput() || !noteReady || R.defaultPrevented || R.ctrlKey || R
-        .metaKey || R.altKey || R.isComposing) return;
-      const B = R.target;
-      if (B?.closest?.('button,a,[role="button"],[role="dialog"]')) return;
-      if (!(B != null && B.matches('input, textarea, select, [contenteditable="true"]'))) {
-        if (R.key === "Enter") {
-          R.preventDefault(), submitComposer();
-          return
-        }
-        if (R.key === "Backspace") {
-          R.preventDefault(), inputRef.current?.imRich ? inputRef.current.imRich.backspaceAtEnd() :
-            setComposerText((titleEdit ? titleEdit.text : editingId ? editingText : draftText).slice(0, -1)),
-            requestAnimationFrame(resizeComposer), focusComposer();
-          return
-        }
-        R.key.length === 1 && (R.preventDefault(), inputRef.current?.imRich ? inputRef.current.imRich
-          .appendText(R.key) : setComposerText((titleEdit ? titleEdit.text : editingId ? editingText :
-            draftText) + R.key), requestAnimationFrame(resizeComposer), focusComposer())
-      }
+  // Body text owns the standard preview allowance. Titles, replies and tags
+  // add height outside it; they never change the body's visible line count.
+  const previewLimit = ({
+    node,
+    item
+  }) => {
+    const title = node.querySelector('.card-title'),
+      body = node.querySelector('.card-body');
+    const bounds = MosaicModel.boardBounds(item.width, fontSize, item.previewRatio),
+      available = bounds.maximum - bounds.padding;
+    const bodyStyle = body && getComputedStyle(body),
+      titleStyle = title && getComputedStyle(title);
+    const bodyLine = bodyStyle ? parseFloat(bodyStyle.lineHeight) : 0,
+      titleLine = titleStyle ? parseFloat(titleStyle.lineHeight) : 0;
+    const titleLines = title ? Math.max(1, Math.floor(available / titleLine)) : 0;
+    const bodyLines = body ? Math.max(1, Math.floor(available / bodyLine)) : 0;
+    return {
+      node,
+      titleLines,
+      bodyLines,
+      bodyHeight: bodyLines ? bodyLines * bodyLine : available
     };
-    return window.addEventListener("keydown", h), () => window.removeEventListener("keydown", h)
-  }, [noteReady, draftText, noteMessages, editorSettings, editingId, editingText, selectedIds.size, pinView,
-    titleEdit?.text, titleEdit?.id
-  ]);
-  const setComposerText = value => {
-    if (titleEdit) {
-      sessions.rememberTitle(noteRef.current, titleEdit.id, value)
-    } else if (editingId) {
-      sessions.rememberEdit(noteRef.current, editingId, value);
-      setEditingText(value)
-    } else {
-      const pending = sending.current.get(noteRef.current?.uuid);
-      if (pending) pending.newerDraft = true;
-      setDraftText(value);
-      if (noteRef.current) {
-        draftCache.current.set(noteRef.current.uuid, value);
-        persistDraft(value)?.catch(() => {})
-      }
+  };
+  const limits = measurements.map(previewLimit);
+  for (const {
+      node,
+      titleLines,
+      bodyLines,
+      bodyHeight
     }
-  };
-  const cancelTitle = () => {
-    sessions.cancelTitle(noteRef.current?.uuid);
-    requestAnimationFrame(() => {
-      resizeComposer();
-      inputRef.current?.focus({
-        preventScroll: true
-      })
-    })
-  };
-  const startTitle = message => {
-    if (!sessions.canWrite(noteRef.current)) return;
-    const current = sessions.titleFor(noteRef.current.uuid);
-    if (current && current.id !== message.id) {
-      transfer.notify("Finish or cancel the current title entry first.");
-      setMessageMenu(null);
-      return;
-    }
-    if (!current) sessions.rememberTitle(noteRef.current, message.id, imFormat.title(message));
-    setPinView(false);
-    setMessageMenu(null);
-    requestAnimationFrame(() => {
-      resizeComposer();
-      inputRef.current?.focus({
-        preventScroll: true
-      })
-    })
-  };
-  const saveTitle = () => {
-    const note = noteRef.current;
-    const edit = sessions.titleFor(note?.uuid);
-    if (!edit || !sessions.canWrite(note)) return;
-    const source = readNoteMessages(note).find(m => m.id === edit.id);
-    if (!source || imFormat.title(source) !== edit.original && imFormat.title(source) !== edit.submittedText) {
-      transfer.notify("This title changed. Your entry is retained; review before saving.");
-      return;
-    }
-    sessions.submitTitle(note.uuid, edit.text);
-    saveMessages(readNoteMessages(note).map(m => m.id === edit.id ? imFormat.editMessage(m, m.text, edit.text) : m),
-      readEditorSettings(note))?.catch(() => {});
-  };
-  const cancelEdit = () => {
-    if (noteRef.current) sessions.cancelEdit(noteRef.current.uuid, editingId);
-    setEditingId(null);
-    setEditingText("");
-    requestAnimationFrame(resizeComposer)
-  };
-  dt.useEffect(() => {
-    if (!editingId) return;
-    const edit = sessions.editFor(noteRef.current?.uuid);
-    if (edit?.id === editingId) {
-      if (edit.text !== editingText) setEditingText(edit.text)
-    } else if (!edit) {
-      setEditingId(null);
-      setEditingText("");
-      requestAnimationFrame(() => {
-        resizeComposer();
-        inputRef.current?.focus({
-          preventScroll: true
-        })
-      })
-    }
-  }, [sessionRevision, editingId, editingText]);
-  dt.useLayoutEffect(() => {
-    resizeComposer()
-  }, [editingId, editingText, draftText, selectedIds.size, titleEdit?.text, titleEdit?.id]);
-  dt.useEffect(() => {
-    if (editingId && !noteMessages.some(h => h.id === editingId)) cancelEdit()
-  }, [editingId, noteMessages]);
-  dt.useEffect(() => {
-    if (titleEdit && !noteMessages.some(m => m.id === titleEdit.id)) sessions.cancelTitle(noteRef.current
-      ?.uuid)
-  }, [titleEdit?.id, noteMessages]);
-  const changeTrash = (action, ids, uuid) => {
-    const note = noteRef.current;
-    if (!note || note.uuid !== uuid || !sessions.canWrite(note)) return;
-    if (imFormat.writeTrash(note, ids, action, workingDraft(note))) return saveCurrentMessages(note);
-  };
-  const deleteMessage = id => {
-    if (!window.confirm('Move this message to Trash?')) return;
-    changeTrash('move', new Set([id]), noteRef.current?.uuid)?.catch(() => {});
-    setMessageMenu(null);
-  };
-  const toggleMessageTag = (h, R) => {
-    updateMessage(h, ot => ({
-      ...ot,
-      reactions: ot.reactions.includes(R) ? ot.reactions.filter(xt => xt !== R) : [...ot.reactions, R]
-    })), setMessageMenu(null)
-  };
-  const addEmoji = () => {
-    const h = newEmoji.trim();
-    if (!h) return;
-    try {
-      changeSettings(imEmojiAdd(noteMessages, editorSettings, h));
-      setNewEmoji("")
-    } catch (error) {
-      transfer.notify(error.message)
-    }
-  };
-  const chooseFilter = tag => {
-    setTagFilter(tag);
-    if (!arrangingTags) {
-      setSearchOpen(false);
-      setMoreOpen(false);
-      setAppearanceOpen(false);
-      setArrangingTags(false)
-    }
-  };
-  const finishEmojiEdit = () => {
-    if (!emojiEdit || !arrangingTags) return;
-    let to;
-    try {
-      to = imEmojiValue(emojiEdit.to)
-    } catch (error) {
-      transfer.notify(error.message);
-      return;
-    }
-    if (to !== emojiEdit.from) {
-      const result = imEmojiChange(noteMessages, editorSettings, emojiEdit.from, to);
-      saveMessages(result.messages, result.settings)?.catch(() => {});
-      if (tagFilter === emojiEdit.from) setTagFilter(to)
-    }
-    setEmojiEdit(null);
-    setEmojiEditMode(false)
-  };
-  const removeEmoji = h => {
-    if (!arrangingTags || !emojiDeleteMode || !window.confirm(
-        `Do you want to delete this emoji? ${h}\n\nIt will be removed from this note’s menu and every message using it. All messages and their text will be kept.`
-        )) return;
-    const result = imEmojiChange(noteMessages, editorSettings, h);
-    saveMessages(result.messages, result.settings)?.catch(() => {});
-    tagFilter === h && setTagFilter(null);
-    setEmojiDeleteMode(false)
-  };
-  const toggleMessageSelection = h => {
-    suppressMessageClick.current = false;
-    if (!selectedIds.size) imCaptureSelectionHeight(composerRef.current);
-    inputRef.current?.blur();
-    rememberSelection(R => {
-      const B = new Set(R);
-      return B.has(h) ? B.delete(h) : B.add(h), B
-    }), setMessageMenu(null)
-  };
-  const saveMessageEdit = () => {
-    if (!editingId || !editingText.trim() || !sessions.canWrite(noteRef.current) || !noteMessages.some(h => h
-        .id === editingId)) return;
-    sessions.submitEdit(noteRef.current.uuid, editingId, editingText);
-    const original = noteMessages.find(h => h.id === editingId);
-    const changed = imFormat.editMessage(original, editingText);
-    const saved = changed === original ? saveTracked(noteRef.current) : updateMessage(editingId, () => changed);
-    saved?.catch(() => {})
-  };
-  const copySelected = () => transfer.copySelected();
-  const deleteSelected = () => {
-    if (!selectedIds.size || !window.confirm(`Move ${selectedIds.size} selected message${selectedIds.size===1?'':'s'} to Trash?`)) return;
-    changeTrash('move', selectedIds, noteRef.current?.uuid)?.catch(() => {});
-    rememberSelection(new Set);
-  };
-  const reactionCounts = dt.useMemo(() => {
-    const h = new Map;
-    for (const R of noteMessages)
-      for (const B of R.reactions) h.set(B, (h.get(B) ?? 0) + 1);
-    return h
-  }, [noteMessages]);
-  const orderedUsedTags = dt.useMemo(() => {
-    const h = [...reactionCounts.keys()];
-    return [...editorSettings.reactionOrder.filter(R => h.includes(R)), ...h.filter(R => !editorSettings
-      .reactionOrder.includes(R)).sort()]
-  }, [reactionCounts, editorSettings.reactionOrder]);
-  const emojiOrder = dt.useMemo(() => imEmojiOrder(noteMessages, editorSettings), [noteMessages, editorSettings
-    .reactionOrder, editorSettings.deletedEmojis
-  ]);
-  const visibleMessages = dt.useMemo(() => {
-    const h = pinView ? "" : searchQuery.trim().toLocaleLowerCase();
-    return noteMessages.filter(R => (!h || (imMarkdown.message(R).text.toLocaleLowerCase().includes(h) ||
-      imFormat.title(R).toLocaleLowerCase().includes(h)) || R.reactions.some(B => B.includes(h))) && (
-      pinView || !tagFilter || (tagFilter === imUntagged ? !R.reactions.length : R.reactions.includes(
-        tagFilter))) && (!pinView || imPinIds(editorSettings).includes(R.id)))
-  }, [noteMessages, searchQuery, tagFilter, pinView, editorSettings]);
-  dt.useEffect(() => {
-    const find = event => {
-      if (event.defaultPrevented || event.isComposing || pinView || trashOpen || selectedIds.size || !noteReady || event
-        .target.closest?.('[role="dialog"]')) return;
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() ===
-        'f') {
-        event.preventDefault();
-        setSearchOpen(true);
-        setMoreOpen(false);
-        setAppearanceOpen(false);
-        setArrangingTags(false);
-        requestAnimationFrame(() => {
-          const input = document.querySelector('[aria-label="Search messages"]');
-          input?.focus();
-          input?.select()
-        })
-      }
+    of limits) {
+    node.style.setProperty('--board-title-lines', titleLines);
+    node.style.setProperty('--board-body-lines', bodyLines);
+    node.style.setProperty('--board-body-height', bodyHeight + 'px');
+  }
+  // Measure only newly mounted/resized previews, in one read batch. Reuse those
+  // real heights on future layouts rather than leaving guessed empty space.
+  let changed = false;
+  const selecting = !!active?.view.selecting;
+  const sizes = measurements.map(({
+    node,
+    item
+  }) => {
+    const truncated = [...node.querySelectorAll('.card-title,.card-body')].some(field => field.scrollHeight >
+      field.clientHeight + 1);
+    const body = node.querySelector('.card-body'),
+      bodyTruncated = body && body.scrollHeight > body.clientHeight + 1;
+    const bounds = MosaicModel.boardBounds(item.width, fontSize, item.previewRatio),
+      filler = bodyTruncated ? Math.max(0, bounds.maximum - bounds.padding - body.clientHeight) : 0;
+    return {
+      node,
+      item,
+      truncated,
+      height: Math.ceil(node.getBoundingClientRect().height + filler)
     };
-    window.addEventListener('keydown', find);
-    return () => window.removeEventListener('keydown', find)
-  }, [selectedIds.size, noteReady, pinView, trashOpen]);
-  dt.useEffect(() => {
-    if (!pinView) return;
-    const key = event => {
-      if (event.key === 'Escape' && !selectedIds.size) setPinView(false)
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key)
-  }, [pinView, selectedIds.size]);
-  const days = dt.useMemo(() => imMessagesByDay(visibleMessages), [visibleMessages]);
-  const selectDay = day => {
-    if (!selectedIds.size) imCaptureSelectionHeight(composerRef.current);
-    inputRef.current?.blur();
-    const ids = days.get(day) || [];
-    rememberSelection(previous => {
-      const next = new Set(previous);
-      const all = ids.every(id => next.has(id));
-      for (const id of ids) all ? next.delete(id) : next.add(id);
-      return next
-    });
-  };
-  const selectedPinNote = noteRef.current;
-  const batchPinSelected = () => {
-    if (!selectedPinNote || noteRef.current !== selectedPinNote || !sessions.canWrite(selectedPinNote)) return;
-    const messages = readNoteMessages(selectedPinNote);
-    const settings = readEditorSettings(selectedPinNote);
-    const next = imToggleSelectedPins(messages, settings, selectedIds);
-    if (next !== settings) saveMessages(messages, next)?.catch(() => {});
-  };
-  const rowRevision = dt.useMemo(() => ({}), [selectedIds, replyHighlight.id, messageMenu?.messageId, editingId,
-    pinView, editorSettings
-  ]);
-  const viewport = imUseMessageViewport({
-    scroller: messageListRef,
-    composer: composerRef,
-    noteId: noteRef.current?.uuid,
-    messages: visibleMessages,
-    viewKey: JSON.stringify([searchQuery, tagFilter, pinView])
   });
-  const pinnedMessages = imPinIds(editorSettings).map(id => noteMessages.find(message => message.id === id))
-    .filter(Boolean);
-  const unpinAll = () => {
-    if (window.confirm(`Unpin all ${pinnedMessages.length} messages? The messages will stay in this note.`)) {
-      const next = {
-        ...editorSettings
-      };
-      delete next.pinnedMessageIds;
-      saveMessages(noteMessages, next);
-      setPinView(false)
+  for (const {
+      node,
+      item,
+      truncated,
+      height
     }
-  };
-  const showPin = message => {
-    const snapshot = imReplySnapshot(message, noteRef.current.uuid);
-    if (pinView) {
-      setPinView(false);
-      setSearchQuery("");
-      setTagFilter(null);
-      setDateOpen(false);
-      requestAnimationFrame(() => requestAnimationFrame(() => showReply(snapshot)))
-    } else showReply(snapshot)
-  };
-  dt.useEffect(() => {
-    if (pinView && !pinnedMessages.length) setPinView(false)
-  }, [pinView, pinnedMessages.length]);
-  const moveEmoji = (h, R) => {
-    const next = imEmojiMove(noteMessages, editorSettings, h, R);
-    if (next !== editorSettings) changeSettings(next)
-  };
-  const editorStyle = {
-    "--scale": editorSettings.scale,
-    ...imParagraphSpacing.style(editorSettings)
-  };
-  const openMessageMenu = (h, R, B, touch = false, element = null) => {
-    if (selectedIds.size) return;
-    menuPress.current = false;
-    setMessageMenu({
-      messageId: B,
-      x: h,
-      y: R,
-      point: {
-        x: h,
-        y: R
+    of sizes) {
+    node.classList.toggle('is-truncated', truncated);
+    if (truncated) node.style.height = height + 'px';
+    const measured = MosaicModel.measure(item.message, item.width, node.classList.contains('is-pinned'), selecting,
+      height, fontSize, item.previewRatio, active?.settings.paragraphSpacing ?? 'medium');
+    if (measured && (height !== item.height)) changed = true;
+  }
+  if (changed) {
+    const anchor = findAnchor(),
+      s = active,
+      locatedY = s.locatedId ? layout.byId.get(s.locatedId)?.y : null,
+      atBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 4;
+    layout = MosaicModel.layout(s.messages, dragPreview?.session === s ? dragPreview.settings : s.settings, Math
+      .max(1, board.clientWidth), s.view.query, s.view.tag, s.view.pinned, s.view.selecting, boardPreviewRatio,
+      boardPinnedRatio);
+    board.style.height = layout.height + 'px';
+    renderBoardHeadings(low, high);
+    for (const [id, node] of mounted) {
+      const item = layout.byId.get(id);
+      if (item) Object.assign(node.style, {
+        height: item.height + 'px',
+        transform: `translate(${item.x}px,${item.y}px)`
+      });
+    }
+    if (s.locatedId && !boardDrag.dragging && locatedY != null) {
+      const next = layout.byId.get(s.locatedId);
+      if (next && Math.abs(next.y - locatedY) > .5) viewport.scrollTop += next.y - locatedY;
+    } else if (!s.locatedId && !boardDrag.dragging) {
+      if (atBottom) viewport.scrollTop = viewport.scrollHeight;
+      else if (anchor) {
+        const next = layout.byId.get(anchor.id);
+        if (next && Math.abs(next.y - anchor.y) > .5) viewport.scrollTop += next.y - anchor.y;
+      }
+    }
+    scheduleWindow();
+  }
+  boardMotion.reveal(mounted);
+}
+
+function metaText(message) {
+  const bits = [];
+  if (message.copied) bits.push('Copied');
+  if (message.exported) bits.push('Exported');
+  if (MosaicModel.isImported(message)) bits.push('Imported');
+  if (message.createdAt && !Number.isNaN(new Date(message.createdAt).getTime())) bits.push(cardTimestampFormat
+    .format(new Date(message.createdAt)));
+  if (message.edited) bits.push('Edited');
+  return bits.join(' · ');
+}
+
+function renderSearchControls() {
+  renderDateControls();
+  const s = active,
+    selecting = !!s?.view.selecting,
+    filtered = !!s && (s.view.query || s.view.tag || s.view.pinned);
+  $('search-tags-panel').hidden = !searchOpen || selecting;
+  $('search-button').setAttribute('aria-expanded', String(searchOpen && !selecting));
+  $('change-filter').setAttribute('aria-expanded', String(searchOpen && !selecting));
+  if (searchOpen && !selecting) {
+    const header = document.querySelector('.board-toolbar'),
+      panel = $('search-tags-panel');
+    panel.style.top = (header.offsetTop + header.offsetHeight + 6) + 'px';
+    if (!searchPanelFit) searchPanelFit = imWatchSearchPanel(panel);
+    else searchPanelFit.update();
+  } else if (searchPanelFit) {
+    searchPanelFit.destroy();
+    searchPanelFit = null;
+  }
+  $('search-button').hidden = !!filtered || selecting;
+  $('more-button').hidden = !!filtered || selecting;
+  $('filter-pill').hidden = !filtered || selecting;
+  const change = $('change-filter');
+  change.replaceChildren();
+  const symbol = el('span', 'filter-symbol ui-filter-symbol');
+  if (s?.view.tag && s.view.tag !== '__untagged__') symbol.textContent = s.view.tag;
+  else symbol.append(s?.view.tag === '__untagged__' ? mosaicToolbarIcon('untagged') : s?.view.pinned ? mosaicIcon(
+    'pin') : mosaicToolbarIcon('searchOnly'));
+  const check = el('span', 'filter-check ui-filter-check');
+  check.append(mosaicToolbarIcon('check'));
+  symbol.append(check);
+  change.append(symbol);
+}
+
+function renderDateControls() {
+  if (!searchOpen) dateOpen = false;
+  $('date-filter-button').setAttribute('aria-expanded', String(dateOpen));
+  const holder = $('date-panel');
+  holder.hidden = !dateOpen;
+  if (!dateOpen) holder.replaceChildren();
+  else if (!holder.firstChild) {
+    const session = active;
+    holder.append(imCreateDateJumpPanel({
+      onJump: value => {
+        if (active !== session) return false;
+        const target = imDateTarget(session.messages, value);
+        if (!target) return false;
+        searchOpen = false;
+        dateOpen = false;
+        jumpTo(MosaicModel.reply(target.message, session.note.uuid));
+        const notice = imDateJumpNotice(target);
+        if (notice) notify(notice);
+        return true;
       },
-      touch,
-      element
-    })
+      onClose: () => {
+        dateOpen = false;
+        renderDateControls();
+      }
+    }));
+    holder.firstChild.openPicker();
+  }
+}
+
+function toggleSearch() {
+  searchOpen = !searchOpen;
+  hideMenu();
+  renderSearchControls();
+  if (searchOpen) $('search').focus();
+}
+
+function fillEmojiTag(badge, tag) {
+  badge.replaceChildren();
+  // The same rounded vector body, pointed tail and transparent hole as IM.
+  for (const [className, markup] of [
+      ['emoji-tag-body', '<rect width="100%" height="100%" rx="6"/><rect x="50%" width="50%" height="100%"/>'],
+      ['emoji-tag-tip',
+        '<path fill-rule="evenodd" clip-rule="evenodd" d="M0 0H2Q6 0 9 4L18 16Q22 20 18 24L9 36Q6 40 2 40H0ZM13 20a3.5 3.5 0 1 0-7 0a3.5 3.5 0 1 0 7 0Z"/>'
+      ]
+    ]) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', className);
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    if (className === 'emoji-tag-tip') svg.setAttribute('viewBox', '0 0 20 40');
+    svg.innerHTML = markup;
+    badge.append(svg);
+  }
+  badge.append(el('span', 'emoji-tag-emoji', tag));
+}
+
+function cardNode(message, width) {
+  const s = active,
+    parts = MosaicModel.preview(message),
+    pinned = MosaicModel.pins(s.settings).includes(message.id);
+  const node = el('article', 'card' + (pinned ? ' is-pinned' : '') + (s.view.selected.has(message.id) ?
+    ' selected' : ''));
+  if (s.locatedId === message.id) node.classList.add('located');
+  const color = MosaicModel.color(message);
+  node.style.setProperty('--card-color', color.background);
+  node.style.setProperty('--card-ink', color.ink);
+  node.dataset.id = message.id;
+  node.setAttribute('role', 'listitem');
+  node.tabIndex = 0;
+  node.setAttribute('aria-label', MosaicModel.label(message));
+  if (s.view.selecting) {
+    const check = el('span', 'selection-check');
+    if (s.view.selected.has(message.id)) check.append(mosaicIcon('check'));
+    node.append(check);
+    node.setAttribute('aria-label', (s.view.selected.has(message.id) ? 'Selected: ' : 'Select: ') + MosaicModel
+      .label(message));
+  }
+  const activate = () => {
+    if (!menu.hidden) return;
+    s.view.selecting ? toggleSelection(message.id) : writable(s) ? editorDialog(message.id) : readCard(message
+      .id);
   };
-  const handleMessageContextMenu = (h, R) => {
-    if (h.target.closest("input,textarea,select")) return;
-    h.preventDefault();
-    if (selectedIds.size) return;
-    const type = h.nativeEvent.pointerType;
-    if (type === "touch" || touchStart.current || (phoneInput() && type !== "mouse")) return;
-    openMessageMenu(h.clientX, h.clientY, R, false, h.currentTarget)
-  };
-  const cancelMessageHold = () => {
-    holdTimer.current !== null && window.clearTimeout(holdTimer.current), holdTimer.current = null, touchStart
-      .current = null
-  };
-  const moveTouch = h => {
-    const start = touchStart.current;
-    if (start && Math.hypot(h.clientX - start.x, h.clientY - start.y) > 10) cancelMessageHold()
-  };
-  const finishTouch = h => {
-    const gesture = touchStart.current;
-    if (gesture && gesture.ready && gesture.pointerId === h.pointerId && Math.hypot(h.clientX - gesture.x, h
-        .clientY - gesture.y) <= 10 && Math.abs((messageListRef.current?.scrollTop ?? 0) - gesture.top) <= 2) {
-      const {
-        x,
-        y,
-        messageId,
-        element
-      } = gesture;
-      cancelMessageHold();
-      suppressMessageClick.current = true;
-      openMessageMenu(x, y, messageId, true, element)
-    } else cancelMessageHold()
-  };
-  const startHold = (h, R) => {
-    if (selectedIds.size || h.pointerType !== "touch" || h.isPrimary === false || editingId === R || h.target
-      .closest("button,input,textarea,select")) return;
-    cancelMessageHold();
-    const gesture = {
-      x: h.clientX,
-      y: h.clientY,
-      pointerId: h.pointerId,
-      messageId: R,
-      element: h.currentTarget,
-      top: messageListRef.current?.scrollTop,
-      ready: false
-    };
-    touchStart.current = gesture;
-    holdTimer.current = window.setTimeout(() => {
-      if (touchStart.current !== gesture) return;
-      window.getSelection()?.removeAllRanges();
-      gesture.ready = true;
-      holdTimer.current = null
-    }, 520)
-  };
-  dt.useEffect(() => {
-    const list = messageListRef.current;
-    if (!list) return;
-    const cancelHold = () => {
-      if (touchStart.current) cancelMessageHold()
-    };
-    list.addEventListener("scroll", cancelHold, {
-      passive: true
-    });
-    return () => {
-      list.removeEventListener("scroll", cancelHold);
-      cancelMessageHold()
+  if (parts.title) node.append(el('h2', 'card-title', parts.title));
+  if (message.replyTo) node.append(el('div', 'card-reply', imMarkdown.snippet(message.replyTo).replace(/\s+/g,
+    ' ').slice(0, 150) || 'Quoted message'));
+  if (parts.body) {
+    const body = el('div', 'card-body im-rich-display');
+    imMarkdown.render(body, imMarkdown.bounded(message), index => {
+      if (active !== s || !writable(s)) return;
+      if (s.view.selecting) {
+        toggleSelection(message.id);
+        return;
+      }
+      const source = s.messages.find(m => m.id === message.id);
+      if (source) safeRun(() => update(s, {
+        messages: s.messages.map(m => m === source ? imFormat.editMessage(m, imMarkdown.toggleCheck(m
+          .text, index)) : m)
+      }));
+    }, {revealSpoilers: false});
+    node.append(body);
+  }
+  if (message.reactions.length) {
+    const tags = el('div', 'card-tags');
+    const tagCount = MosaicModel.boardTagCount(message, width, MosaicModel.appearance(s.settings).fontSize);
+    for (const tag of message.reactions.slice(0, tagCount)) {
+      const badge = button('Filter messages by ' + tag, null, () => {
+        if (active !== s) return;
+        if (s.view.selecting) {
+          toggleSelection(message.id);
+          return;
+        }
+        s.view.tag = tag;
+        s.view.scroll = 0;
+        viewport.scrollTop = 0;
+        searchOpen = false;
+        hideMenu();
+        renderAll();
+      }, 'card-tag');
+      fillEmojiTag(badge, tag);
+      tags.append(badge);
     }
-  }, [noteRef.current?.uuid]);
-  dt.useLayoutEffect(() => {
-    if (!messageMenu || !menuRef.current) return;
-    const place = () => {
-      const menu = menuRef.current;
-      if (!menu) return;
-      const viewport = window.visualViewport;
-      const rect = menu.getBoundingClientRect();
-      const anchor = messageMenu.element?.getBoundingClientRect() || {
-        top: messageMenu.point.y,
-        bottom: messageMenu.point.y,
-        right: messageMenu.point.x
-      };
-      const position = imMenuPosition({
-        anchor,
-        point: messageMenu.point,
+    const remaining = message.reactions.length - tagCount;
+    if (remaining > 0) {
+      const more = button('Show ' + remaining + ' more tag' + (remaining === 1 ? '' : 's'), null, activate,
+        'card-tag card-tag-overflow');
+      more.textContent = '+' + remaining;
+      tags.append(more);
+    }
+    node.append(tags);
+  }
+  node.addEventListener('click', activate);
+  node.addEventListener('keydown', event => {
+    if (event.target !== node) return;
+    if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key) && !s.view.selecting && canReorderBoard(s)) {
+      event.preventDefault();
+      if (event.repeat) return;
+      const pinned = new Set(MosaicModel.pins(s.settings)),
+        items = layout.items.filter(item => pinned.has(item.message.id) === pinned.has(message.id)),
+        i = items.findIndex(item => item.message.id === message.id),
+        direction = event.key === 'ArrowUp' ? -1 : 1,
+        target = items[i + direction];
+      if (target) {
+        const before = boardMotion.snapshot(mounted),
+          settings = MosaicModel.moveCard(s.messages, s.settings, message.id, target.message.id, direction >
+          0);
+        safeRun(() => update(s, {
+          settings
+        }));
+        boardMotion.move(before, mounted);
+        mounted.get(message.id)?.focus({
+          preventScroll: true
+        });
+      }
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      node.click();
+    }
+  });
+  bindBoardContextMenu(node, event => {
+    const current = s.messages.find(m => m.id === message.id);
+    if (current) cardMenu(current, event);
+  }, () => active === s && !s.view.selecting && !boardDrag.placeholder(message.id));
+  return node;
+}
+
+function toggleSelection(id) {
+  const v = active.view,
+    entering = !v.selecting;
+  v.selecting = true;
+  searchOpen = false;
+  v.selected.has(id) ? v.selected.delete(id) : v.selected.add(id);
+  rememberSelection();
+  if (entering) renderAll();
+  else {
+    refreshSelectionCards();
+    renderSelection();
+  }
+}
+
+function refreshSelectionCards() {
+  for (const [id, node] of mounted) {
+    const selected = active.view.selected.has(id);
+    node.classList.toggle('selected', selected);
+    const check = node.querySelector('.selection-check');
+    if (check) {
+      check.replaceChildren();
+      if (selected) check.append(mosaicIcon('check'));
+    }
+    const message = layout.byId?.get(id)?.message;
+    if (message) node.setAttribute('aria-label', (selected ? 'Selected: ' : 'Select: ') + MosaicModel.label(
+      message));
+  }
+}
+
+function startSelection(id) {
+  active.view.selecting = true;
+  searchOpen = false;
+  if (id) active.view.selected.add(id);
+  rememberSelection();
+  renderAll();
+}
+
+function cancelSelection() {
+  if (!active) return;
+  active.view.selecting = false;
+  active.view.selected.clear();
+  rememberSelection();
+  renderAll();
+}
+
+function selectedRecords() {
+  return active.messages.filter(m => active.view.selected.has(m.id));
+}
+
+function renderSelection() {
+  const bar = $('selection-bar'),
+    toolbar = $('selection-toolbar'),
+    s = active;
+  bar.hidden = toolbar.hidden = !s?.view.selecting;
+  bar.replaceChildren();
+  toolbar.replaceChildren();
+  for (const entry of mountedHeadings.values())
+    if (entry.heading.day) refreshDateHeading(entry);
+  if (bar.hidden) return;
+  const count = s.view.selected.size,
+    controls = el('div', 'ui-selection-actions');
+  controls.setAttribute('aria-label', 'Selected cards');
+  const choices = [
+    ['tag', 'Add tags to selected cards', event => batchTagMenu(event)],
+    ['copy', 'Copy selected', () => safeRun(() => copyRecords(s, selectedRecords()))],
+    ['export', 'Export selected', () => safeRun(() => exportRecords(s, selectedRecords()))],
+    ['more', 'Selection options', event => selectionMenu(event)],
+    ['delete', 'Delete selected', () => deleteCards(s, new Set(s.view.selected))]
+  ];
+  for (const [kind, label, action] of choices) {
+    const control = button(label, null, action, 'ui-selection-action' + (kind === 'delete' ? ' selection-delete' :
+      ''));
+    control.replaceChildren(mosaicIcon(kind, true));
+    control.disabled = !count || !writable(s);
+    controls.append(control);
+  }
+  toolbar.append(controls);
+  const all = button('Select all', 'selectAll', () => {
+    for (const item of layout.items) s.view.selected.add(item.message.id);
+    rememberSelection();
+    refreshSelectionCards();
+    renderSelection();
+  }, 'selection-all');
+  const description = el('span', 'selection-description', `${count} / ${s.messages.length} selected`);
+  description.setAttribute('role', 'status');
+  const cancel = button('Cancel selection', null, cancelSelection, 'selection-cancel');
+  cancel.replaceChildren(mosaicIcon('cancel', true));
+  bar.append(all, description, cancel);
+  syncOverlayMetrics();
+}
+
+function selectionMenu(event) {
+  const s = active;
+  if (!writable(s)) return;
+  const ids = new Set(s.view.selected),
+    state = imSelectedPinState(s.messages, s.settings, ids);
+  if (!state.count) return;
+  showMenu([
+    [state.allPinned ? 'Unpin selected' : 'Pin selected', state.allPinned ? 'unpin' : 'pin', () => {
+      if (active !== s || !writable(s)) return;
+      const settings = imToggleSelectedPins(s.messages, s.settings, ids);
+      if (settings !== s.settings) return update(s, {
+        settings
+      });
+    }],
+    ['Background options', 'palette', () => {
+      if (active !== s || !writable(s)) return;
+      colorMenu(ids, {
+        currentTarget: $('selection-toolbar').querySelector('[aria-label="Selection options"]')
+      });
+    }], null, ['Merge selected', 'merge', () => mergeDialog()],
+    ['Clear message statuses', 'select', () => statusDialog(ids)]
+  ], event);
+}
+
+function syncOverlayMetrics() {
+  const app = $('app'),
+    capture = $('capture-composer');
+  if (!capture) return;
+  const height = Math.ceil(capture.getBoundingClientRect().height),
+    bottom = parseFloat(getComputedStyle(capture).bottom) || 24;
+  const set = (key, value) => {
+    if (app.style.getPropertyValue(key) !== value) app.style.setProperty(key, value);
+  };
+  set('--notice-height', ($('notice').hidden ? 0 : $('notice').offsetHeight) + 'px');
+  set('--capture-clearance', (height + bottom + 16) + 'px');
+  $('selection-bar').style.setProperty('--selection-row-height', Math.max(46, height) + 'px');
+  if (searchOpen) renderSearchControls();
+}
+
+function batchTagMenu(event) {
+  const s = active,
+    ids = new Set(s.view.selected);
+  if (!ids.size || !writable(s)) return;
+  const records = s.messages.filter(m => ids.has(m.id));
+  hideMenu();
+  menu.replaceChildren();
+  menu.className = 'menu ui-context-menu';
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', 'Tags for selected cards');
+  const panel = el('section', 'ui-tag-panel'),
+    grid = el('div', 'ui-tag-grid');
+  for (const tag of MosaicModel.tags(s.messages, s.settings)) {
+    const choice = button('Add ' + tag + ' to selected cards', null, () => {
+      hideMenu();
+      if (active !== s || !writable(s)) return;
+      const messages = s.messages.map(m => ids.has(m.id) && !m.reactions.includes(tag) ? {
+        ...m,
+        reactions: [...m.reactions, tag]
+      } : m);
+      if (messages.some((m, i) => m !== s.messages[i])) safeRun(() => update(s, {
+        messages
+      }));
+    }, 'ui-tag-choice');
+    choice.textContent = tag;
+    choice.setAttribute('aria-pressed', String(records.every(m => m.reactions.includes(tag))));
+    grid.append(choice);
+  }
+  panel.append(grid);
+  menu.append(panel);
+  placeMenu(event);
+}
+
+function togglePin(s, id) {
+  const ids = MosaicModel.pins(s.settings);
+  const next = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
+  return update(s, {
+    settings: {
+      ...s.settings,
+      pinnedMessageIds: next
+    }
+  });
+}
+
+/* Context menus, emoji management, and appearance controls. */
+function showMenu(items, event, {
+  message,
+  toggleTag
+} = {}) {
+  hideMenu();
+  menu.replaceChildren();
+  menu.className = 'menu ui-context-menu';
+  menu.setAttribute('role', 'menu');
+  menu.removeAttribute('aria-label');
+  if (message) {
+    const panel = el('section', 'ui-tag-panel'),
+      grid = el('div', 'ui-tag-grid');
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Emoji picker');
+    for (const tag of new Set([...MosaicModel.tags(active.messages, active.settings), ...message.reactions])) {
+      const choice = button('Tag ' + tag, null, () => {
+        hideMenu();
+        toggleTag(tag);
+      }, 'ui-tag-choice');
+      choice.textContent = tag;
+      choice.setAttribute('aria-pressed', String(message.reactions.includes(tag)));
+      grid.append(choice);
+    }
+    panel.append(grid);
+    menu.append(panel);
+  }
+  const panel = el('div', 'ui-action-panel');
+  for (const item of items) {
+    if (!item) {
+      panel.append(el('hr'));
+      continue;
+    }
+    const [label, icon, action, danger] = item;
+    const b = button(label, icon, () => {
+      hideMenu();
+      safeRun(action);
+    }, danger ? 'danger' : '');
+    b.append(el('span', '', label));
+    b.setAttribute('role', 'menuitem');
+    panel.append(b);
+  }
+  menu.append(panel);
+  placeMenu(event);
+}
+
+function placeMenu(event) {
+  (modal.open ? $('modal-content') : document.body).append(menu);
+  menu.style.maxHeight = '';
+  menu.style.maxWidth = '';
+  menuFromTouch = event?.touch === true;
+  menuPress = false;
+  menu.hidden = false;
+  $('more-button').setAttribute('aria-expanded', String(event?.currentTarget === $('more-button')));
+  const anchor = (event?.currentTarget || $('more-button')).getBoundingClientRect();
+  const x = event?.clientX || anchor.right,
+    y = event?.clientY || anchor.bottom;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.max(10, Math.min(x - rect.width + 20, innerWidth - rect.width - 10)) + 'px';
+  menu.style.top = Math.max(10, Math.min(y + 7, innerHeight - rect.height - 10)) + 'px';
+  if (menuFromTouch) {
+    const visual = window.visualViewport,
+      position = imMenuPosition({
+        anchor: event.anchor,
+        point: {
+          x,
+          y
+        },
         width: rect.width,
         height: menu.scrollHeight + menu.offsetHeight - menu.clientHeight,
         viewport: {
-          left: viewport?.offsetLeft || 0,
-          top: viewport?.offsetTop || 0,
-          width: viewport?.width || window.innerWidth,
-          height: viewport?.height || window.innerHeight
+          left: visual?.offsetLeft || 0,
+          top: visual?.offsetTop || 0,
+          width: visual?.width || innerWidth,
+          height: visual?.height || innerHeight
         },
-        touch: messageMenu.touch
+        touch: true
       });
-      if (Math.abs(position.x - messageMenu.x) > .5 || Math.abs(position.y - messageMenu.y) > .5 || position
-        .maxHeight !== messageMenu.maxHeight || position.maxWidth !== messageMenu.maxWidth) setMessageMenu(
-        current => current?.messageId === messageMenu.messageId ? {
-          ...current,
-          ...position
-        } : current)
-    };
-    place();
-    const viewport = window.visualViewport;
-    const scroller = messageListRef.current;
-    window.addEventListener("resize", place);
-    viewport?.addEventListener("resize", place);
-    viewport?.addEventListener("scroll", place);
-    scroller?.addEventListener("scroll", place);
-    return () => {
-      window.removeEventListener("resize", place);
-      viewport?.removeEventListener("resize", place);
-      viewport?.removeEventListener("scroll", place);
-      scroller?.removeEventListener("scroll", place)
-    }
-  }, [messageMenu]);
-  dt.useEffect(() => {
-    if (selectedIds.size) {
-      cancelMessageHold();
-      setMessageMenu(null);
-      suppressMessageClick.current = false
-    }
-  }, [selectedIds.size]);
-  const trashNoteId = noteRef.current?.uuid;
-  return x.jsxs("main", {
-    className: `editor-shell bubble-${editorSettings.bubbleTheme} background-${editorSettings.backgroundTheme}${editorSettings.wallpaper?` chat-wallpaper artwork-${imVisibleArtwork(editorSettings.artwork)}`:""}${trashOpen?' im-trash-open':''}`,
-    style: editorStyle,
-    children: [x.jsxs("header", {
-      className: "message-tools",
-      children: [x.jsx(ImSelectionPreferenceNotice, {}), timer.error && x.jsxs("div", {
-        className: "save-notice",
-        role: "alert",
-        children: [timer.error, x.jsx("button", {
-          type: "button",
-          onClick: imSaveSilentTimer,
-          children: "Retry timer saving"
-        })]
-      }), saveError && x.jsxs("div", {
-        className: "save-notice",
-        role: "alert",
-        children: [saveError]
-      }), x.jsx(ImNoteSessionNotice, {
-        sessions,
-        note: noteRef.current,
-        retry: () => saveTracked(noteRef.current)?.catch(() => {}),
-        resolve: choice => {
-          const uuid = noteRef.current?.uuid;
-          const note = sessions.resolve(uuid, choice);
-          if (!note) return;
-          if (choice === "remote") {
-            draftCache.current.delete(uuid);
-            replyCache.current.delete(uuid);
-            sending.current.delete(uuid);
-            setEditingId(null);
-            setEditingText("");
-            migrationAttempts.current = null;
-            contextReceiver.current?.(note)
-          } else {
-            setNoteMessages(readNoteMessages(note));
-            setEditorSettings(readEditorSettings(note));
-            saveTracked(note)?.catch(() => {})
-          }
-        }
-      }), pinView && !selectedIds.size && x.jsx(ImPinnedHeader, {
-        count: pinnedMessages.length,
-        back: () => setPinView(false),
-        unpinAll
-      }), !pinView && !selectedIds.size && x.jsxs("div", {
-        className: "top-row ui-toolbar",
-        children: [!pinView && !selectedIds.size && pinnedMessages.length > 0 && x.jsx(
-          ImPinnedPreview, {
-            key: noteRef.current?.uuid,
-            messages: pinnedMessages,
-            show: showPin,
-            openList: () => {
-              setPinView(true);
-              setSearchOpen(false);
-              setMoreOpen(false);
-              inputRef.current?.blur();
-              requestAnimationFrame(() => {
-                if (messageListRef.current) messageListRef.current.scrollTop =
-                  messageListRef.current.scrollHeight
-              })
-            }
-          }), !(searchQuery || tagFilter) && x.jsx("button", {
-          type: "button",
-          className: "toolbar-button ui-toolbar-button",
-          "aria-label": "Search and tags",
-          "aria-expanded": searchOpen,
-          "aria-controls": "search-tags-panel",
-          onClick: () => {
-            setSearchOpen(!searchOpen), setMoreOpen(false), setAppearanceOpen(false),
-              setArrangingTags(false);
-            if (!searchOpen) requestAnimationFrame(() => document.querySelector(
-              '[aria-label="Search messages"]')?.focus())
-          },
-          children: [x.jsx(ImToolbarIcon, {
-            name: 'searchTags'
-          })]
-        }), (searchQuery || tagFilter) && x.jsx(ImFilterIndicator, {
-          tag: tagFilter,
-          open: searchOpen,
-          change: () => {
-            setSearchOpen(!searchOpen);
-            setMoreOpen(false);
-            setAppearanceOpen(false);
-            setArrangingTags(false);
-            if (!searchOpen) requestAnimationFrame(() => document.querySelector(
-              '[aria-label="Search messages"]')?.focus())
-          },
-          clear: () => {
-            setSearchQuery("");
-            setTagFilter(null);
-            setDateOpen(false);
-            setSearchOpen(false);
-            setMoreOpen(false);
-            setAppearanceOpen(false);
-            setArrangingTags(false)
-          }
-        }), !(searchQuery || tagFilter) && x.jsx("button", {
-          type: "button",
-          className: "toolbar-button more-button ui-toolbar-button ui-toolbar-more",
-          "aria-label": "More options",
-          "aria-expanded": moreOpen,
-          "aria-controls": "more-options-panel",
-          onClick: () => {
-            setMoreOpen(!moreOpen), setSearchOpen(false), setAppearanceOpen(false),
-              setArrangingTags(false)
-          },
-          children: x.jsx(ImToolbarIcon, {
-            name: 'more'
-          })
-        })]
-      }), !pinView && !selectedIds.size && moreOpen && x.jsxs("div", {
-        id: "more-options-panel",
-        className: "more-options",
-        "aria-label": "More options",
-        children: [x.jsx("button", {
-          type: "button",
-          "aria-expanded": appearanceOpen,
-          onClick: () => {
-            setAppearanceOpen(!appearanceOpen), setArrangingTags(false)
-          },
-          children: "Appearance"
-        }), x.jsx("button", {
-          type: "button",
-          "aria-expanded": arrangingTags,
-          onClick: () => {
-            setArrangingTags(!arrangingTags), setAppearanceOpen(false)
-          },
-          children: "Arrange tags"
-        }), x.jsx("button", {
-          type: "button",
-          disabled: !noteReady,
-          onClick: () => {
-            setMoreOpen(false), setAppearanceOpen(false), setArrangingTags(false), transfer
-              .openImport()
-          },
-          children: "Import from clipboard"
-        }), x.jsx("button", {
-          type: "button",
-          disabled: !noteReady,
-          onClick: () => {
-            setMoreOpen(false);
-            setSearchOpen(false);
-            setAppearanceOpen(false);
-            setArrangingTags(false);
-            inputRef.current?.blur();
-            setTrashOpen(true);
-          },
-          children: "Trash"
-        }), x.jsx("button", {
-          type: "button",
-          className: "danger",
-          onClick: () => {
-            setMoreOpen(false);
-            setAppearanceOpen(false);
-            setArrangingTags(false);
-            transfer.openClearClipboard()
-          },
-          children: "Clear clipboard"
-        }), x.jsx("button", {
-          type: "button",
-          disabled: !noteReady || !noteMessages.length,
-          onClick: () => {
-            setMoreOpen(false);
-            statusClear.open()
-          },
-          children: "Clear message statuses…"
-        }), x.jsx("button", {
-          type: "button",
-          onClick: () => {
-            setMoreOpen(false);
-            timer.show()
-          },
-          children: "Timer"
-        })]
-      }), !pinView && !selectedIds.size && appearanceOpen && x.jsxs("section", {
-        className: "appearance",
-        "aria-label": "Appearance settings",
-        children: [x.jsxs("label", {
-          children: ["Message bubbles", x.jsxs("select", {
-            value: editorSettings.bubbleTheme,
-            onChange: h => changeSettings({
-              bubbleTheme: h.target.value
-            }),
-            children: [x.jsx("option", {
-              value: "spring",
-              children: "Spring green"
-            }), x.jsx("option", {
-              value: "sky",
-              children: "Sky blue"
-            }), x.jsx("option", {
-              value: "mint",
-              children: "Mint green"
-            }), x.jsx("option", {
-              value: "lime",
-              children: "Fresh lime"
-            }), x.jsx("option", {
-              value: "lavender",
-              children: "Lavender"
-            }), x.jsx("option", {
-              value: "rose",
-              children: "Rose"
-            }), x.jsx("option", {
-              value: "amber",
-              children: "Amber"
-            }), x.jsx("option", {
-              value: "forest",
-              children: "Forest green"
-            }), x.jsx("option", {
-              value: "midnight",
-              children: "Midnight blue"
-            }), x.jsx("option", {
-              value: "cobalt",
-              children: "Cobalt blue"
-            }), x.jsx("option", {
-              value: "royal",
-              children: "Royal blue"
-            }), x.jsx("option", {
-              value: "iris",
-              children: "Iris blue"
-            })]
-          })]
-        }), x.jsxs("label", {
-          children: ["Background & input", x.jsxs("select", {
-            value: editorSettings.backgroundTheme,
-            onChange: h => changeSettings({
-              backgroundTheme: h.target.value
-            }),
-            children: [x.jsx("option", {
-              value: "cloud",
-              children: "Cloud"
-            }), x.jsx("option", {
-              value: "pearl",
-              children: "Neutral light gray"
-            }), x.jsx("option", {
-              value: "mist",
-              children: "Cool mist"
-            }), x.jsx("option", {
-              value: "seafoam",
-              children: "Seafoam"
-            }), x.jsx("option", {
-              value: "sand",
-              children: "Warm sand"
-            }), x.jsx("option", {
-              value: "blush",
-              children: "Soft blush"
-            }), x.jsx("option", {
-              value: "lilac",
-              children: "Soft lilac"
-            })]
-          })]
-        }), x.jsxs("label", {
-          className: "wallpaper-toggle",
-          children: [x.jsx(ImPrivateInput, {
-            type: "checkbox",
-            checked: editorSettings.wallpaper,
-            onChange: h => changeSettings({
-              wallpaper: h.target.checked
-            })
-          }), " Background artwork"]
-        }), editorSettings.wallpaper && x.jsxs("label", {
-          children: ["Artwork", x.jsxs("select", {
-            "aria-label": "Artwork",
-            value: imVisibleArtwork(editorSettings.artwork),
-            onChange: h => changeSettings({
-              artwork: h.target.value
-            }),
-            children: [x.jsx("option", {
-              value: "classic",
-              children: "Classic · Everyday objects"
-            }), x.jsx("option", {
-              value: "garden",
-              children: "Engraved garden"
-            })]
-          })]
-        }), x.jsxs("label", {
-          children: ["Text size", x.jsxs("select", {
-            value: editorSettings.scale,
-            onChange: h => changeSettings({
-              scale: Number(h.target.value)
-            }),
-            children: [x.jsx("option", {
-              value: "1",
-              children: "Small"
-            }), x.jsx("option", {
-              value: "1.12",
-              children: "Medium"
-            }), x.jsx("option", {
-              value: "1.25",
-              children: "Large"
-            }), x.jsx("option", {
-              value: "1.4",
-              children: "Extra large"
-            })]
-          })]
-        }), x.jsx(ImParagraphSpacingSetting, {
-          settings: editorSettings,
-          disabled: !noteReady,
-          change: changeSettings
-        })]
-      }), !pinView && !selectedIds.size && (searchOpen || arrangingTags) && x.jsxs("section", {
-        id: "search-tags-panel",
-        className: "search-tags-panel",
-        "aria-label": "Search and tag filters",
-        children: [searchOpen && x.jsx(ImSearchRow, {
-          query: searchQuery,
-          change: setSearchQuery,
-          disabled: !noteReady,
-          jumpToDate,
-          dateOpen,
-          setDateOpen
-        }), x.jsxs("div", {
-          className: "reaction-filter",
-          "aria-label": "Message categories",
-          children: [!(arrangingTags && (emojiDeleteMode || emojiEditMode)) && x.jsx(
-            "button", {
-              className: tagFilter ? "chip" : "chip active",
-              onClick: () => chooseFilter(null),
-              type: "button",
-              children: "All"
-            }), imFilterOrder(emojiOrder, editorSettings.untaggedPosition).map(h => h ===
-            imUntagged ? (arrangingTags && (emojiDeleteMode || emojiEditMode) ? null : x
-              .jsxs("div", {
-                className: "tag-control untagged-control",
-                children: [x.jsxs("button", {
-                  type: "button",
-                  className: tagFilter === imUntagged ? "chip active" : "chip",
-                  "aria-label": "Untagged",
-                  "aria-pressed": tagFilter === imUntagged,
-                  onClick: () => chooseFilter(tagFilter === imUntagged ? null :
-                    imUntagged),
-                  children: [x.jsx(ImUntaggedIcon, {}), " ", noteMessages.filter(
-                    message => !message.reactions.length).length]
-                }), arrangingTags && !emojiDeleteMode && !emojiEditMode && x.jsxs(
-                  "span", {
-                    children: [x.jsx("button", {
-                      type: "button",
-                      "aria-label": "Move Untagged earlier",
-                      onClick: () => moveEmoji(h, -1),
-                      children: "‹"
-                    }), x.jsx("button", {
-                      type: "button",
-                      "aria-label": "Move Untagged later",
-                      onClick: () => moveEmoji(h, 1),
-                      children: "›"
-                    })]
-                  })]
-              }, h)) : x.jsxs("div", {
-              className: "tag-control",
-              children: [x.jsxs("button", {
-                className: arrangingTags && emojiDeleteMode ?
-                  "chip emoji-delete-choice" : tagFilter === h ? "chip active" :
-                  "chip",
-                onClick: () => arrangingTags && emojiDeleteMode ? removeEmoji(
-                  h) : arrangingTags && emojiEditMode ? setEmojiEdit({
-                    from: h,
-                    to: h
-                  }) : chooseFilter(tagFilter === h ? null : h),
-                "aria-label": arrangingTags && emojiDeleteMode ?
-                  `Delete ${h} from emoji menu` : arrangingTags &&
-                  emojiEditMode ? `Edit ${h}` : void 0,
-                "aria-pressed": arrangingTags && (emojiDeleteMode ||
-                  emojiEditMode) ? void 0 : tagFilter === h,
-                type: "button",
-                children: [h, " ", reactionCounts.get(h) || 0]
-              }), arrangingTags && !emojiDeleteMode && !emojiEditMode && x.jsxs(
-                "span", {
-                  children: [x.jsx("button", {
-                    "aria-label": `Move ${h} earlier`,
-                    onClick: () => moveEmoji(h, -1),
-                    children: "‹"
-                  }), x.jsx("button", {
-                    "aria-label": `Move ${h} later`,
-                    onClick: () => moveEmoji(h, 1),
-                    children: "›"
-                  })]
-                })]
-            }, h))]
-        }), arrangingTags && x.jsx("p", {
-          className: "emoji-delete-help",
-          role: emojiDeleteMode ? "status" : void 0,
-          children: emojiEditMode ?
-            "Choose an emoji to replace throughout this note. All message text will be kept." :
-            emojiDeleteMode ?
-            "Choose an emoji to delete. Confirmation removes its tags from all messages, keeping every message." :
-            "Add, edit, delete or arrange emoji tags for this note."
-        }), arrangingTags && emojiEdit && x.jsx(ImEmojiReplacement, {
-          key: emojiEdit.from,
-          from: emojiEdit.from,
-          to: emojiEdit.to,
-          count: noteMessages.filter(message => message.reactions.includes(emojiEdit.from))
-            .length,
-          change: value => setEmojiEdit(current => ({
-            ...current,
-            to: value
-          })),
-          save: finishEmojiEdit,
-          cancel: () => {
-            setEmojiEdit(null);
-            setEmojiEditMode(false)
-          }
-        }), arrangingTags && x.jsxs("form", {
-          className: "arrange-emoji",
-          onSubmit: h => {
-            h.preventDefault(), addEmoji()
-          },
-          children: [x.jsx(ImPrivateInput, {
-            value: newEmoji,
-            onChange: h => setNewEmoji(h.target.value),
-            placeholder: "Add an emoji to the menu",
-            "aria-label": "Add an emoji category",
-            maxLength: 12,
-            disabled: emojiDeleteMode || emojiEditMode
-          }), x.jsx("button", {
-            type: "submit",
-            disabled: emojiDeleteMode || emojiEditMode || !newEmoji.trim(),
-            children: "Add emoji"
-          }), x.jsx("button", {
-            type: "button",
-            "aria-pressed": emojiEditMode,
-            onClick: () => {
-              setEmojiDeleteMode(false);
-              setEmojiEdit(null);
-              setEmojiEditMode(!emojiEditMode)
-            },
-            disabled: !noteReady || (!emojiOrder.length && !emojiEditMode),
-            children: emojiEditMode ? "Cancel editing emoji" : "Edit emoji"
-          }), x.jsx("button", {
-            type: "button",
-            className: "emoji-delete-toggle",
-            "aria-pressed": emojiDeleteMode,
-            onClick: () => {
-              setEmojiEditMode(false);
-              setEmojiEdit(null);
-              setEmojiDeleteMode(!emojiDeleteMode)
-            },
-            disabled: !noteReady || (!emojiOrder.length && !emojiDeleteMode),
-            children: emojiDeleteMode ? "Cancel deleting" : "Delete emoji"
-          })]
-        })]
-      }), selectedIds.size > 0 && x.jsx(ImSelectionToolbar, {
-        count: selectedIds.size,
-        order: emojiOrder,
-        messages: noteMessages,
-        settings: editorSettings,
-        selected: selectedIds,
-        pin: batchPinSelected,
-        save: saveMessages,
-        copy: copySelected,
-        exportMessages: transfer.exportSelected,
-        remove: deleteSelected,
-        more: () => statusClear.open(selectedIds),
-        merge: merge.open
-      }), x.jsx(ImSilentTimerBadge, {
-        timer
-      })]
-    }), x.jsx("section", {
-      ref: messageListRef,
-      "aria-label": "Messages",
-      className: `messages${pinView?" pinned-messages":""}`,
-      role: "log",
-      "aria-live": "polite",
-      onContextMenuCapture: h => {
-        if (selectedIds.size) {
-          h.preventDefault();
-          h.stopPropagation()
-        }
-      },
-      onPointerDown: h => {
-        if (h.pointerType !== "touch" || h.target.closest(
-            ".message-wrap,button,input,textarea,select,[contenteditable=true]")) return;
-        const active = document.activeElement;
-        if (active && active.matches("input,textarea,[contenteditable=true]")) active.blur()
-      },
-      onClick: h => {
-        if (h.target.closest(".message-wrap,button,input,textarea,select,[contenteditable=true]"))
-          return;
-        if (phoneInput() || h.nativeEvent.pointerType === "touch") {
-          inputRef.current?.blur();
-          return
-        }
-        focusComposer()
-      },
-      children: formatError ? x.jsx(ImRecoveryView, {
-        error: formatError,
-        restore: restoreRecords
-      }) : noteReady ? visibleMessages.length ? x.jsx(ImVirtualMessages, {
-        key: noteRef.current?.uuid,
-        messages: visibleMessages,
-        scroller: messageListRef,
-        revision: rowRevision,
-        scale: editorSettings.scale,
-        paragraphSpacing: imParagraphSpacing.value(editorSettings),
-        selecting: selectedIds.size > 0,
-        render: (h, R) => {
-          const B = visibleMessages[R - 1];
-          const ot = !B || messageDayKey(B.createdAt) !== messageDayKey(h.createdAt);
-          const xt = selectedIds.has(h.id);
-          const Ee = selectedIds.size > 0;
-          const noteAtRender = noteRef.current;
-          return x.jsxs("div", {
-            className: "message-group",
-            children: [ot && x.jsx(ImDayDivider, {
-              label: messageDayLabel(h.createdAt),
-              ids: days.get(messageDayKey(h.createdAt)),
-              selected: selectedIds,
-              select: () => selectDay(messageDayKey(h.createdAt)),
-              continuation: !!B
-            }), x.jsxs(ImSelectionRow, {
-              id: h.id,
-              selecting: Ee,
-              toggle: toggleMessageSelection,
-              scroller: messageListRef,
-              className: `message-row${xt||replyHighlight.id===h.id||messageMenu?.messageId===h.id?" message-emphasized":""}`,
-              style: {
-                marginTop: imMessageGap(B, h, ot)
-              },
-              children: [Ee && x.jsx("button", {
-                className: `selection-check${xt?" checked":""}`,
-                type: "button",
-                "aria-label": `${xt?"Unselect":"Select"} message`,
-                onClick: Ht => {
-                  Ht.stopPropagation(), toggleMessageSelection(h.id)
-                },
-                children: x.jsx("span", {
-                  className: "selection-mark",
-                  "aria-hidden": true,
-                  children: xt ? "✓" : ""
-                })
-              }), pinView && !Ee && x.jsx("button", {
-                type: "button",
-                className: "pin-source-jump",
-                "aria-label": "Show pinned message in full note",
-                onClick: () => showPin(h),
-                children: x.jsx("svg", {
-                  width: 22,
-                  height: 22,
-                  viewBox: "0 0 24 24",
-                  fill: "none",
-                  stroke: "currentColor",
-                  strokeWidth: 2,
-                  "aria-hidden": true,
-                  children: x.jsx("path", {
-                    d: "M4 12h16m-6-6 6 6-6 6"
-                  })
-                })
-              }), x.jsxs("article", {
-                "data-message-id": h.id,
-                className: `message-wrap${xt?" selected":""}${Ee?" selection-mode":""}${messageMenu?.messageId===h.id?" context-active":""}${editingId===h.id?" editing":""}${replyHighlight.id===h.id?" reply-located":""}`,
-                onClick: () => {
-                  if (suppressMessageClick.current) {
-                    suppressMessageClick.current = false;
-                    return
-                  }
-                  Ee && toggleMessageSelection(h.id)
-                },
-                onContextMenu: Ht => handleMessageContextMenu(Ht, h.id),
-                onPointerDown: Ht => startHold(Ht, h.id),
-                onPointerMove: moveTouch,
-                onPointerUp: finishTouch,
-                onPointerCancel: cancelMessageHold,
-                onPointerLeave: cancelMessageHold,
-                children: [x.jsxs("div", {
-                  className: `message-bubble${h.reactions.length?" has-reactions":" no-reactions"}`,
-                  children: [imFormat.isImported(h) && x
-                    .jsx("div", {
-                      className: "forwarded-label",
-                      children: "↪ Imported"
-                    }), h.replyTo && x.jsx(ImBubbleQuote, {
-                      reply: h.replyTo,
-                      show: showReply,
-                      selecting: Ee
-                    }), imFormat.title(h) && x.jsx("div", {
-                      className: "message-title",
-                      children: imFormat.title(h)
-                    }), x.jsx(ImMarkdownMessage, {
-                      message: h,
-                      selecting: Ee,
-                      noteId: noteAtRender?.uuid,
-                      onCheck: index => {
-                        if (noteRef.current !== noteAtRender) return;
-                        if (Ee) {
-                          toggleMessageSelection(h.id);
-                          return
-                        }
-                        if (sessions.canWrite(noteRef.current))
-                          updateMessage(h.id, current => imFormat
-                            .editMessage(current, imMarkdown
-                              .toggleCheck(current.text, index)))
-                          ?.catch(() => {})
-                      }
-                    }), (h.reactions.length > 0 || h.createdAt || h
-                      .edited || h.copied || h.exported || imPinIds(
-                        editorSettings).includes(h.id)) && x.jsxs("div", {
-                      className: "message-footer",
-                      children: [x.jsx("div", {
-                        className: "message-reactions",
-                        children: h.reactions.map(Ht => x.jsx(
-                          "button", {
-                            type: "button",
-                            onClick: Ze => {
-                              Ze.stopPropagation(),
-                                setTagFilter(Ht),
-                                setSearchOpen(true),
-                                setMoreOpen(false),
-                                setAppearanceOpen(false),
-                                setArrangingTags(false)
-                            },
-                            "aria-label": `Filter messages by ${Ht}`,
-                            children: [x.jsxs("svg", {
-                              className: "emoji-tag-body",
-                              "aria-hidden": true,
-                              focusable: "false",
-                              children: [x.jsx("rect", {
-                                width: "100%",
-                                height: "100%",
-                                rx: 6
-                              }), x.jsx("rect", {
-                                x: "50%",
-                                width: "50%",
-                                height: "100%"
-                              })]
-                            }), x.jsx("svg", {
-                              className: "emoji-tag-tip",
-                              viewBox: "0 0 20 40",
-                              "aria-hidden": true,
-                              focusable: "false",
-                              children: x.jsx("path", {
-                                fillRule: "evenodd",
-                                clipRule: "evenodd",
-                                d: "M0 0H2Q6 0 9 4L18 16Q22 20 18 24L9 36Q6 40 2 40H0ZM13 20a3.5 3.5 0 1 0-7 0a3.5 3.5 0 1 0 7 0Z"
-                              })
-                            }), x.jsx("span", {
-                              className: "emoji-tag-emoji",
-                              children: Ht
-                            })]
-                          }, Ht))
-                      }), x.jsxs("div", {
-                        className: "message-meta",
-                        children: [imPinIds(editorSettings)
-                          .includes(h.id) && x.jsx("span", {
-                            className: "bubble-pin-marker",
-                            "aria-label": "Pinned",
-                            children: x.jsx(ImPinIcon, {
-                              filled: true
-                            })
-                          }), h.copied && "Copied · ", h
-                          .exported && "Exported · ",
-                          messageTimeLabel(h.createdAt), h
-                          .edited && " · edited"
-                        ]
-                      })]
-                    })
-                  ]
-                })]
-              })]
-            })]
-          }, h.id)
-        }
-      }) : x.jsx("p", {
-        className: "empty",
-        children: noteMessages.length ? "No messages match this view." : "Send your first message."
-      }) : x.jsx("p", {
-        className: "empty",
-        children: loadingTimedOut ? x.jsxs(x.Fragment, {
-          children: ["The note did not arrive. ", x.jsx("button", {
-            type: "button",
-            className: "plain retry",
-            onClick: () => {
-              setLoadingTimedOut(false), Im()
-            },
-            children: "Retry"
-          })]
-        }) : "Loading note…"
-      })
-    }), trashOpen && x.jsx(ImTrashPane, {
-      records: imFormat.readTrash(noteRef.current),
-      writable: sessions.canWrite(noteRef.current),
-      change: (action, ids) => changeTrash(action, ids, trashNoteId),
-      close: () => {
-        setTrashOpen(false);
-        requestAnimationFrame(() => document.querySelector('.message-tools [aria-label="More options"]')?.focus());
-      }
-    }), messageMenu && x.jsxs("div", {
-      ref: menuRef,
-      className: "context-menu ui-context-menu",
-      role: "menu",
-      style: {
-        left: messageMenu.x,
-        top: messageMenu.y,
-        maxHeight: messageMenu.maxHeight,
-        maxWidth: messageMenu.maxWidth
-      },
-      onPointerDown: h => {
-        h.stopPropagation();
-        menuPress.current = true
-      },
-      onClickCapture: h => {
-        if (messageMenu.touch && !menuPress.current && h.detail !== 0) {
-          h.preventDefault();
-          h.stopPropagation();
-          return
-        }
-        menuPress.current = false
-      },
-      onKeyDown: h => {
-        if (h.key === "Escape") {
-          h.stopPropagation();
-          setMessageMenu(null)
-        } else if (h.key === "Enter" || h.key === " ") {
-          menuPress.current = true;
-          h.stopPropagation()
-        }
-      },
-      children: x.jsx(ImMessageActions, {
-        key: messageMenu.messageId,
-        message: noteMessages.find(message => message.id === messageMenu.messageId),
-        tags: emojiOrder,
-        onToggle: tag => toggleMessageTag(messageMenu.messageId, tag),
-        actions: [
-          ["Edit", "edit", () => {
-            if (titleEdit) {
-              transfer.notify("Finish or cancel the current title entry first.");
-              setMessageMenu(null);
-              return;
-            }
-            const h = noteMessages.find(R => R.id === messageMenu.messageId);
-            h && (sessions.rememberEdit(noteRef.current, h.id, h.text), setPinView(false),
-              setEditingId(h.id), setEditingText(h.text), requestAnimationFrame(() => {
-                resizeComposer();
-                const field = inputRef.current;
-                if (field) {
-                  field.focus({
-                    preventScroll: true
-                  });
-                  field.setSelectionRange(field.value.length, field.value.length)
-                }
-              })), setMessageMenu(null)
-          }],
-          ...(imFormat.title(noteMessages.find(m => m.id === messageMenu.messageId)) ? [
-            ["Edit title", "textSize", () => {
-              const message = noteMessages.find(m => m.id === messageMenu.messageId);
-              if (message) startTitle(message)
-            }]
-          ] : []),
-          ["Reply", "reply", () => {
-            const message = noteMessages.find(message => message.id === messageMenu.messageId);
-            if (message) startReply(message)
-          }],
-          [imPinIds(editorSettings).includes(messageMenu.messageId) ? "Unpin" : "Pin", imPinIds(
-            editorSettings).includes(messageMenu.messageId) ? "unpin" : "pin", () => {
-            const id = messageMenu.messageId;
-            const ids = imPinIds(editorSettings);
-            changeSettings({
-              pinnedMessageIds: ids.includes(id) ? ids.filter(item => item !== id) : [...ids,
-                id
-              ]
-            });
-            setMessageMenu(null)
-          }],
-          ["Copy", "copy", () => {
-            const message = noteMessages.find(message => message.id === messageMenu.messageId);
-            if (message) transfer.copyMessage(message);
-            setMessageMenu(null)
-          }],
-          [selectedIds.has(messageMenu.messageId) ? "Unselect" : "Select", "select", () =>
-            toggleMessageSelection(messageMenu.messageId)
-          ], null, ["Delete", "trash", () => deleteMessage(messageMenu.messageId), true]
-        ]
-      })
-    }), transfer.notice && x.jsxs("div", {
-      className: "transfer-notice",
-      role: "status",
-      children: [x.jsx("span", {
-        children: transfer.notice
-      }), x.jsx("button", {
-        type: "button",
-        "aria-label": "Dismiss import/export notice",
-        onClick: transfer.dismissNotice,
-        children: "×"
-      })]
-    }), transfer.dialog && (transfer.dialog.kind === "clear" ? x.jsx(ImClearClipboardDialog, {
-      transfer
-    }) : x.jsx(ImTransferDialog, {
-      transfer
-    })), timer.open && !timer.finished && x.jsx(ImSilentTimerDialog, {
-      timer
-    }), timer.finished && x.jsx(ImTimerFinishedDialog, {
-      timer
-    }), statusClear.dialog && x.jsx(ImClearStatusDialog, {
-      key: noteRef.current?.uuid,
-      controller: statusClear
-    }), merge.dialog && x.jsx(ImMergeDialog, {
-      key: merge.dialog.uuid,
-      controller: merge
-    }), x.jsx(ImJumpToBottom, {
-      viewport
-    }), x.jsxs(ImComposerSurface, {
-      composerRef,
-      noteId: noteRef.current?.uuid,
-      pending: sessions.record(noteRef.current?.uuid)?.pending || 0,
-      blocked: !!(!noteReady || selectedIds.size || pinView || sessions.record(noteRef.current?.uuid)
-        ?.error || sessions.record(noteRef.current?.uuid)?.remote),
-      className: `composer${selectedIds.size?" is-selecting":editingId?" is-editing":reply?" is-replying":""}`,
-      "aria-label": selectedIds.size ? "Selection status" : editingId ? "Edit a message" :
-        "Send a message",
-      children: pinView && !selectedIds.size ? x.jsx(ImUnpinAll, {
-        count: pinnedMessages.length,
-        unpinAll
-      }) : selectedIds.size ? x.jsx(ImSelectionStatus, {
-        count: selectedIds.size,
-        total: noteMessages.length,
-        selectAll: () => rememberSelection(new Set(visibleMessages.map(message => message.id))),
-        cancel: () => rememberSelection(new Set)
-      }) : [!titleEdit && !editingId && reply && x.jsx(ImReplyPreview, {
-        key: noteRef.current?.uuid + reply.id,
-        reply,
-        cancel: () => changeReply(null),
-        show: () => showReply(reply),
-        exportReply: transfer.exportReply
-      }), titleEdit && x.jsx(ImComposerPreview, {
-        message: noteMessages.find(m => m.id === titleEdit.id),
-        label: "Title for message",
-        cancel: cancelTitle,
-        cancelLabel: "Cancel title entry"
-      }), x.jsx(ImEditPreview, {
-        message: !titleEdit && editingId ? noteMessages.find(h => h.id === editingId) : null,
-        cancel: cancelEdit
-      }), x.jsxs("div", {
-        className: "compose-row",
-        children: [x.jsx(ImPrivateTextarea, {
-          ref: inputRef,
-          id: "append-text",
-          onRichSubmit: submitComposer,
-          onRichResize: resizeComposer,
-          richContext: (noteRef.current?.uuid || "") + ":" + (titleEdit ? "title:" +
-            titleEdit.id : editingId ? "edit:" + editingId : "capture"),
-          richPlain: !!titleEdit,
-          value: titleEdit ? titleEdit.text : editingId ? editingText : draftText,
-          onChange: h => {
-            setComposerText(h.target.value), resizeComposer()
-          },
-          onKeyDown: h => {
-            if (h.key === "Escape" && titleEdit) {
-              h.preventDefault();
-              h.stopPropagation();
-              cancelTitle();
-              return
-            }
-            if (h.key === "Escape" && editingId) {
-              h.preventDefault();
-              h.stopPropagation();
-              cancelEdit();
-              return
-            }
-            h.key === "Enter" && !h.shiftKey && !h.nativeEvent.isComposing && h.nativeEvent
-              .keyCode !== 229 && (h.preventDefault(), h.repeat || submitComposer())
-          },
-          placeholder: titleEdit ? "Write a title…" : editingId ? "Edit your message…" :
-            "Write a message…",
-          "aria-label": titleEdit ? "Title" : editingId ? "Edit message" : "Message",
-          rows: 1,
-          disabled: !noteReady || !!noteRef.current?.deleted || timer.finished
-        }), x.jsx("button", {
-          className: "send-arrow",
-          type: "button",
-          onPointerDown: event => {
-            if (event.button === 0 && document.activeElement === inputRef.current) event
-              .preventDefault()
-          },
-          onMouseDown: event => {
-            if (document.activeElement === inputRef.current) event.preventDefault()
-          },
-          onClick: submitComposer,
-          disabled: !noteReady || timer.finished || (!titleEdit && !composerHasText(
-            editingId ? editingText : draftText)),
-          "aria-label": titleEdit ? "Save title" : editingId ? "Save changes" :
-            "Send message",
-          title: titleEdit ? "Save title" : editingId ? "Save changes" : "Send",
-          children: editingId ? x.jsx("svg", {
-            width: 24,
-            height: 24,
-            viewBox: "0 0 24 24",
-            fill: "none",
-            stroke: "currentColor",
-            strokeWidth: 2.5,
-            strokeLinecap: "round",
-            strokeLinejoin: "round",
-            "aria-hidden": true,
-            children: x.jsx("path", {
-              d: "m5 12 4 4L19 6"
-            })
-          }) : x.jsx("svg", {
-            width: 24,
-            height: 24,
-            viewBox: "0 0 24 24",
-            fill: "none",
-            stroke: "currentColor",
-            strokeWidth: 2,
-            strokeLinecap: "round",
-            strokeLinejoin: "round",
-            "aria-hidden": true,
-            focusable: "false",
-            children: x.jsx("path", {
-              d: "M12 20V4m-6 6 6-6 6 6"
-            })
-          })
-        })]
-      })]
-    })]
-  })
+    Object.assign(menu.style, {
+      left: position.x + 'px',
+      top: position.y + 'px',
+      maxWidth: position.maxWidth + 'px',
+      maxHeight: position.maxHeight + 'px'
+    });
+  }
+  menu.tabIndex = -1;
+  if (event?.currentTarget !== $('more-button')) menu.focus({
+    preventScroll: true
+  });
 }
-km.createRoot(document.getElementById("root")).render(x.jsx(dt.StrictMode, {
-  children: x.jsx(ImEditor, {})
-}));
+
+function hideMenu() {
+  menu.hidden = true;
+  $('more-button').setAttribute('aria-expanded', 'false');
+  menuFromTouch = false;
+  menuPress = false;
+  if (menu.parentNode !== document.body) document.body.append(menu);
+}
+
+function colorMenu(id, event) {
+  settleCardMotion();
+  const s = active,
+    ids = id instanceof Set ? new Set(id) : new Set([id]),
+    records = s?.messages.filter(m => ids.has(m.id));
+  if (!records?.length || !writable(s)) return;
+  hideMenu();
+  menu.replaceChildren();
+  menu.className = 'menu color-menu';
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', id instanceof Set ? 'Selected card background colors' :
+  'Card background colors');
+  const grid = el('div', 'color-grid'),
+    first = MosaicModel.color(records[0]).id,
+    current = records.every(m => MosaicModel.color(m).id === first) ? first : null;
+  for (const preset of MosaicModel.colors) {
+    const swatch = button(preset.name, preset.id === 'default' ? 'noColor' : null, () => {
+      hideMenu();
+      if (active !== s || !writable(s)) return;
+      const messages = MosaicModel.setCardColor(s.messages, ids, preset.id);
+      if (messages !== s.messages) safeRun(() => update(s, {
+        messages
+      }));
+    }, 'color-swatch');
+    swatch.setAttribute('aria-pressed', String(preset.id === current));
+    swatch.style.setProperty('--swatch', preset.light || 'var(--surface)');
+    if (preset.id === current) swatch.append(mosaicIcon('check'));
+    grid.append(swatch);
+  }
+  menu.append(grid);
+  placeMenu(event);
+}
+
+function cardMenu(message, event) {
+  settleCardMotion();
+  const s = active,
+    pinned = MosaicModel.pins(s.settings).includes(message.id);
+  const editing = modalState?.kind === 'edit' && modalState.uuid === s.note.uuid && modalState.id === message.id ?
+    modalState : null;
+  const current = () => s.messages.find(m => m.id === message.id);
+  const saved = action => async () => {
+    if (editing && !(await editing.commit(false))) return;
+    return action();
+  };
+  showMenu([
+    ['Edit', 'edit', () => editCard(message.id)], ...(imFormat.title(message) ? [
+      ['Edit title', 'textSize', () => {
+        if (editing) editing.unlockTitle();
+        else beginTitle(message.id);
+      }]
+    ] : []), ['Reply', 'reply', saved(() => replyTo(message.id))],
+    [pinned ? 'Unpin' : 'Pin', pinned ? 'unpin' : 'pin', () => togglePin(s, message.id)],
+    ['Copy', 'copy', saved(() => copyRecords(s, [current()]))],
+    ['Select', 'select', saved(() => {
+      closeModal(true);
+      startSelection(message.id);
+    })], null, ['Delete', 'trash', saved(() => deleteCards(s, new Set([message.id]))), true]
+  ], event, {
+    message: editing ? {
+      ...message,
+      reactions: [...editing.tags]
+    } : message,
+    toggleTag: tag => {
+      if (editing) {
+        editing.toggleTag(tag);
+        return;
+      }
+      const source = current();
+      if (source) safeRun(() => update(s, {
+        messages: s.messages.map(m => m.id === source.id ? {
+          ...m,
+          reactions: m.reactions.includes(tag) ? m.reactions.filter(value => value !== tag) : [...m
+            .reactions, tag
+          ]
+        } : m)
+      }));
+    }
+  });
+}
+
+function mainMenu(event) {
+  if (!menu.hidden && $('more-button').getAttribute('aria-expanded') === 'true') {
+    hideMenu();
+    return;
+  }
+  if (!active) return;
+  const s = active;
+  searchOpen = false;
+  renderSearchControls();
+  showMenu([
+    ['Trash', 'trash', openTrash],
+    ['Import from clipboard', 'import', () => importDialog()],
+    ['Export all cards', 'export', () => exportRecords(s, s.messages)],
+    ['Select cards', 'select', () => startSelection()],
+    ['Clear message statuses', 'select', () => statusDialog(null)],
+    ['Clear clipboard', 'trash', () => clearClipboardDialog()], null,
+    ['Color palette', 'palette', () => appearanceDialog('palette')],
+    ['Font size', 'textSize', () => appearanceDialog('fontSize')],
+    ['Paragraph spacing', 'textSize', () => appearanceDialog('paragraphSpacing')],
+    ['Board view', 'mosaic', () => appearanceDialog('boardView')],
+    ['Card View dimming', 'palette', () => appearanceDialog('cardBackdrop')],
+    ['Arrange tags', 'tag', () => arrangeTagsDialog()], null,
+    ...(s.settings.mosaicBoardView !== 'date' && Array.isArray(s.settings.mosaicCardOrder) ? [
+      ['Reset card order', 'mosaic', () => {
+        const before = boardMotion.snapshot(mounted),
+          settings = {
+            ...s.settings
+          };
+        delete settings.mosaicCardOrder;
+        safeRun(() => update(s, {
+          settings
+        }));
+        boardMotion.move(before, mounted);
+      }]
+    ] : []),
+    ...(latestUnfinished(s.note.uuid) ? [
+      ['Resume unfinished edit', 'edit', () => editCard(latestUnfinished(s.note.uuid).id)]
+    ] : []), ['About Mosaic', 'info', () => aboutDialog()]
+  ], event);
+}
+
+function arrangeTagsDialog() {
+  const s = active,
+    d = openModal('tags', 'Arrange tags'),
+    list = el('div', 'tag-arrange-list');
+  d.root.append(list);
+  const form = el('form', 'tag-add-form'),
+    input = el('input');
+  input.placeholder = 'Add an emoji';
+  input.maxLength = 32;
+  input.required = true;
+  input.setAttribute('aria-label', 'Add an emoji category');
+  const add = button('Add emoji', null, () => {}, 'secondary-button');
+  add.type = 'submit';
+  form.append(input, add);
+  d.root.append(form);
+  actions(d, [button('Done', null, () => closeModal(), 'secondary-button')]);
+  const valid = () => active === s && modalState === d && writable(s);
+  async function save(change, filter) {
+    if (d.busy || !valid()) return;
+    const focusLabel = document.activeElement?.getAttribute('aria-label'),
+      focusInput = document.activeElement === input;
+    d.busy = true;
+    for (const node of d.root.querySelectorAll('button,input')) node.disabled = true;
+    if (filter !== undefined) s.view.tag = filter;
+    try {
+      await update(s, change);
+      if (modalState === d) {
+        input.value = '';
+        if (d.error) {
+          d.error.remove();
+          d.error = null;
+        }
+      }
+    } catch {
+      dialogError(d,
+        'Saving was not confirmed. Your tag changes are retained; close this panel and use Retry save.');
+    } finally {
+      d.busy = false;
+      if (modalState === d) {
+        for (const node of d.root.querySelectorAll('button,input')) node.disabled = false;
+        render();
+        const focused = focusInput && !input.disabled ? input : [...d.root.querySelectorAll('button')].find(
+          node => !node.disabled && node.getAttribute('aria-label') === focusLabel);
+        (focused || d.root.querySelector('.dialog-actions button'))?.focus({
+          preventScroll: true
+        });
+      }
+    }
+  }
+
+  function render() {
+    list.replaceChildren();
+    const order = imFilterOrder(MosaicModel.tags(s.messages, s.settings), s.settings.untaggedPosition);
+    for (const [index, tag] of order.entries()) {
+      const untagged = tag === imUntagged,
+        label = untagged ? 'Untagged' : tag,
+        row = el('div', 'tag-arrange-row' + (untagged ? ' tag-arrange-untagged' : ''));
+      const symbol = el('span', 'tag-arrange-symbol');
+      if (untagged) {
+        symbol.append(mosaicIcon('untagged'), document.createTextNode('Untagged'));
+      } else symbol.textContent = tag;
+      row.append(symbol);
+      for (const [delta, name, icon] of [
+          [-1, 'earlier', 'back'],
+          [1, 'later', 'arrow']
+        ]) {
+        const move = button('Move ' + label + ' ' + name, icon, () => safeRun(() => save({
+          settings: imEmojiMove(s.messages, s.settings, tag, delta)
+        })), 'icon-button');
+        move.disabled = !writable(s) || (delta === -1 ? index === 0 : index === order.length - 1);
+        row.append(move);
+      }
+      if (!untagged) row.append(button('Edit ' + tag, 'edit', () => replaceEmojiDialog(tag), 'icon-button'),
+        button('Delete ' + tag, 'trash', () => {
+          const count = MosaicModel.index(s.messages).counts.get(tag) || 0;
+          if (window.confirm(
+              `Remove ${tag} from this note’s menu and ${count} card${count===1?'':'s'}? All cards and their text will be kept.`
+              )) safeRun(() => save(imEmojiChange(s.messages, s.settings, tag), s.view.tag === tag ? '' :
+            undefined));
+        }, 'icon-button danger'));
+      if (!writable(s))
+        for (const control of row.querySelectorAll('button')) control.disabled = true;
+      list.append(row);
+    }
+    input.disabled = add.disabled = !writable(s);
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    try {
+      const settings = imEmojiAdd(s.messages, s.settings, input.value);
+      safeRun(() => save({
+        settings
+      }));
+    } catch (error) {
+      dialogError(d, error.message);
+    }
+  });
+  render();
+}
+
+function replaceEmojiDialog(from) {
+  const s = active,
+    d = openModal('replace-tag', 'Replace emoji'),
+    form = el('form', 'tag-replace-form'),
+    label = el('label', '', `Replace ${from} with`),
+    input = el('input');
+  input.value = from;
+  input.maxLength = 32;
+  input.required = true;
+  input.setAttribute('aria-label', 'Replacement emoji');
+  label.append(input);
+  form.append(label);
+  const count = MosaicModel.index(s.messages).counts.get(from) || 0;
+  form.append(el('p', 'dialog-help',
+    `Updates tags on ${count} card${count===1?'':'s'}. All text and other tags stay unchanged.`));
+  d.root.append(form);
+  const row = el('div', 'dialog-actions'),
+    cancel = button('Cancel emoji change', null, () => arrangeTagsDialog(), 'secondary-button'),
+    save = button('Save emoji change', null, () => {}, 'primary-button');
+  save.type = 'submit';
+  row.append(cancel, save);
+  form.append(row);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    safeRun(async () => {
+      if (d.busy || active !== s || modalState !== d || !writable(s)) return;
+      let to, change;
+      try {
+        to = imEmojiValue(input.value);
+        change = imEmojiChange(s.messages, s.settings, from, to);
+      } catch (error) {
+        dialogError(d, error.message);
+        return;
+      }
+      d.busy = true;
+      save.disabled = cancel.disabled = input.disabled = true;
+      if (s.view.tag === from) s.view.tag = to;
+      try {
+        await update(s, change);
+        if (active === s && modalState === d) arrangeTagsDialog();
+      } catch {
+        dialogError(d,
+          'Saving was not confirmed. Your change is retained; close this panel and use Retry save.');
+      } finally {
+        d.busy = false;
+        if (modalState === d) {
+          cancel.disabled = false;
+          save.disabled = input.disabled = !writable(s);
+        }
+      }
+    });
+  });
+  input.focus();
+  input.select();
+}
+
+const appearanceOptions = {
+  palette: {
+    key: 'mosaicPalette', title: 'Color palette', items: MosaicModel.palettes
+  },
+  fontSize: {
+    key: 'mosaicFontSize', title: 'Font size',
+    items: Object.entries(MosaicModel.fontSizes).map(([id, value]) => ({id, ...value}))
+  },
+  boardView: {
+    key: 'mosaicBoardView', title: 'Board view', defaultId: 'custom',
+    items: [
+      {id: 'custom', name: 'Custom Order', description: 'Arrange cards by dragging them.'},
+      {id: 'date', name: 'By Date', description: 'Group cards by creation date, newest first.'}
+    ]
+  },
+  cardBackdrop: {
+    key: 'mosaicCardBackdrop', title: 'Card View dimming', defaultId: 'low',
+    items: [
+      {id: 'low', name: 'Low', description: 'The original, lighter backdrop.'},
+      {id: 'high', name: 'High', description: 'A darker backdrop behind the open card.'}
+    ]
+  }
+};
+
+function appearanceDialog(kind) {
+  if (kind === 'paragraphSpacing') {
+    paragraphSpacingDialog();
+    return;
+  }
+  const s = active,
+    {key, title, items, defaultId} = appearanceOptions[kind],
+    d = openModal('appearance', title);
+  d.root.append(el('p', 'dialog-help', 'For this note. Saved through Standard Notes.'));
+  const choices = el('div', 'appearance-choices');
+  const controls = [];
+  for (const item of items) {
+    const choice = button(item.name, null, async () => {
+      if (d.busy || active !== s || modalState !== d || !writable(s)) return;
+      if (MosaicModel.appearance(s.settings)[kind] === item.id) return;
+      d.busy = true;
+      controls.forEach(control => control.disabled = true);
+      try {
+        const settings = {...s.settings};
+        if (item.id === defaultId) delete settings[key];
+        else settings[key] = item.id;
+        const save = update(s, {settings});
+        if (kind === 'boardView') viewport.scrollTop = 0;
+        await save;
+      } catch (error) {
+        dialogError(d, 'Saving was not confirmed. Keep this editor open and retry saving.');
+      } finally {
+        d.busy = false;
+        if (modalState === d)
+          for (const control of controls) {
+            control.disabled = !writable(s);
+            control.setAttribute('aria-pressed', String(MosaicModel.appearance(s.settings)[kind] === control
+              .dataset.value));
+          }
+      }
+    }, 'appearance-choice');
+    choice.replaceChildren();
+    choice.dataset.value = item.id;
+    choice.setAttribute('aria-pressed', String(MosaicModel.appearance(s.settings)[kind] === item.id));
+    choice.disabled = !writable(s);
+    if (kind === 'palette') {
+      const preview = el('span', 'palette-preview ' + item.id);
+      preview.setAttribute('aria-hidden', 'true');
+      preview.append(el('span'));
+      choice.append(preview);
+    }
+    const label = el('span', 'appearance-choice-label', item.name);
+    if (item.description) label.append(el('small', '', item.description));
+    if (kind === 'fontSize') label.style.fontSize = item.editBody + 'px';
+    choice.append(label);
+    choices.append(choice);
+    controls.push(choice);
+  }
+  d.root.append(choices);
+  actions(d, [button('Done', null, () => closeModal(), 'secondary-button')]);
+}
+
+function paragraphSpacingDialog() {
+  const s = active,
+    d = openModal('appearance', 'Paragraph spacing');
+  d.root.append(el('p', 'dialog-help',
+    'For this note in both editors. Medium adds a chat-like paragraph gap; line breaks stay compact.'));
+  const control = imParagraphSpacing.control(s.settings, async value => {
+    if (d.busy || active !== s || modalState !== d || !writable(s)) return;
+    d.busy = true;
+    control.update(s.settings, true);
+    try {
+      await update(s, {
+        settings: {
+          ...s.settings,
+          paragraphSpacing: value
+        }
+      });
+    } catch {
+      dialogError(d, 'Saving was not confirmed. Keep this editor open and retry saving.');
+    } finally {
+      d.busy = false;
+      if (modalState === d) control.update(s.settings, !writable(s));
+    }
+  });
+  control.update(s.settings, !writable(s));
+  d.root.append(control.dom);
+  actions(d, [button('Done', null, () => closeModal(), 'secondary-button')]);
+}
+
+/* Card dialog lifecycle, editing, and keyboard behavior. */
+const revealedCardSpoilers = new Map();
+
+function cardSpoilerReveals(id, text) {
+  const previous = revealedCardSpoilers.get(id);
+  return previous?.text === text ? previous.reveals : new Map();
+}
+
+function rememberCardSpoilers(id, text, reveals) {
+  if (reveals.size) revealedCardSpoilers.set(id, {text, reveals});
+  else revealedCardSpoilers.delete(id);
+}
+
+function clearCardMotion(d) {
+  if (!d) return;
+  cancelAnimationFrame(d.motionFrame);
+  d.motionFrame = 0;
+  cancelAnimationFrame(d.motionStartFrame);
+  d.motionStartFrame = 0;
+  d.cardAnimation?.cancel();
+  modal.classList.remove('card-is-moving');
+}
+
+function settleCardMotion() {
+  if (modalState?.kind === 'edit' && !modalState.root.inert) {
+    clearCardMotion(modalState);
+    modalState.prepareBody?.();
+  }
+}
+
+function openModal(kind, title) {
+  stashEdit();
+  flushCardEdit();
+  closeModal(true);
+  const root = $('modal-content');
+  root.replaceChildren();
+  modal.classList.toggle('card-edit-dialog', kind === 'edit');
+  modal.classList.toggle('card-read-dialog', kind === 'read');
+  const heading = el('div', 'dialog-heading'),
+    h = el('h2', '', title);
+  h.id = 'dialog-title';
+  const state = {
+    kind,
+    uuid: active?.note.uuid,
+    root,
+    error: null,
+    busy: false
+  };
+  modalState = state;
+  heading.append(h, button('Close', 'close', () => closeModal()));
+  root.append(heading);
+  modal.showModal();
+  return state;
+}
+
+function dialogError(record, text) {
+  if (modalState !== record) return;
+  if (!record.error) {
+    record.error = el('p', 'dialog-error');
+    record.error.setAttribute('role', 'alert');
+    if (record.bottom) record.bottom.insertBefore(record.error, record.footer);
+    else record.root.append(record.error);
+  }
+  record.error.textContent = text;
+}
+
+function closeModal(force = false) {
+  cardBackSwipe = null;
+  if (!force && modalState?.busy) return;
+  if (!force && modalState?.kind === 'edit' && modalState.commit) {
+    safeRun(() => modalState.commit(true));
+    return;
+  }
+  if (!force) stashEdit();
+  clearTimeout(modalState?.saveTimer);
+  if (modalState?.viewportResize) {
+    window.removeEventListener('resize', modalState.viewportResize);
+    window.visualViewport?.removeEventListener('resize', modalState.viewportResize);
+    window.visualViewport?.removeEventListener('scroll', modalState.viewportResize);
+    modal.style.removeProperty('--card-view-height');
+    modal.style.removeProperty('--card-view-top');
+  }
+  cancelAnimationFrame(modalState?.caretFrame);
+  if (modalState?.revealCaret) document.removeEventListener('selectionchange', modalState.revealCaret);
+  cancelAnimationFrame(modalState?.bodyFrame);
+  clearCardMotion(modalState);
+  if (modalState?.transitionSource) modalState.transitionSource.style.removeProperty('visibility');
+  $('modal-content').inert = false;
+  modalState?.scrollObserver?.disconnect();
+  modalState?.tagObserver?.disconnect();
+  modalState?.tagBadges?.remove();
+  modal.style.removeProperty('--tag-overhang');
+  modal.style.removeProperty('--card-opening-top');
+  modal.classList.remove('card-position-anchored');
+  modalState?.rememberSpoilers?.();
+  modalState?.body?.imRich?.destroy();
+  hideMenu();
+  if (modal.open) modal.close();
+  modalState = null;
+}
+
+function stashEdit() {
+  const d = modalState;
+  if (!d || d.kind !== 'edit' || !active || d.uuid !== active.note.uuid) return;
+  if (cardEditChanged(d)) unfinishedEdits.set(editKey(d.uuid, d.id), {
+    noteId: d.uuid,
+    id: d.id,
+    original: d.original,
+    text: d.currentText,
+    title: d.titleValue,
+    originalTitle: d.originalTitle,
+    titleUnlocked: d.titleUnlocked,
+    tags: [...d.tags]
+  });
+}
+
+function cardEditChanged(d = modalState) {
+  return d?.kind === 'edit' && (d.currentText !== d.original || d.titleValue !== d.originalTitle || JSON.stringify(
+    [...d.tags]) !== JSON.stringify(d.originalTags));
+}
+
+function flushCardEdit() {
+  const d = modalState;
+  if (d?.kind === 'edit' && d.commit) safeRun(() => d.commit(false));
+}
+
+function actions(record, items) {
+  const row = el('div', 'dialog-actions');
+  for (const item of items) row.append(item);
+  record.root.append(row);
+  return row;
+}
+
+function confirmAction(title, description, label, action, danger = false) {
+  const d = openModal('confirm', title);
+  d.root.append(el('p', 'dialog-help', description));
+  const confirm = button(label, null, async () => {
+    d.busy = true;
+    confirm.disabled = true;
+    cancel.disabled = true;
+    try {
+      await action();
+      if (modalState === d) closeModal(true);
+    } catch (error) {
+      dialogError(d, error.message || 'Saving was not confirmed. Use Retry save.');
+    } finally {
+      d.busy = false;
+      confirm.disabled = false;
+      cancel.disabled = false;
+    }
+  }, danger ? 'secondary-button danger' : 'primary-button');
+  const cancel = button('Cancel', null, () => closeModal(), 'secondary-button');
+  actions(d, [cancel, confirm]);
+  cancel.focus();
+  return d;
+}
+
+function renderEditorTags(d) {
+  if (!d.tagBadges) return;
+  d.tagBadges.replaceChildren();
+  d.tagBadges.hidden = !d.tags.size;
+  for (const tag of d.tags) {
+    const badge = el('span', 'card-tag');
+    fillEmojiTag(badge, tag);
+    badge.setAttribute('role', 'listitem');
+    d.tagBadges.append(badge);
+  }
+  positionEditorTags(d);
+}
+
+function positionEditorTags(d) {
+  if (modalState !== d || !d.tagBadges) return;
+  const extra = isIPhone || d.tagBadges.hidden ? 0 : Math.max(0, Math.ceil(d.tagBadges.offsetHeight) - 13),
+    value = extra + 'px';
+  if (modal.style.getPropertyValue('--tag-overhang') !== value) modal.style.setProperty('--tag-overhang', value);
+}
+
+const detailTimestampFormat = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true
+});
+
+function detailTimestamp(value) {
+  if (typeof value !== 'string') return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const { year, month, day, hour, minute, dayPeriod } = Object.fromEntries(
+    detailTimestampFormat.formatToParts(date).map(({ type, value }) => [type, value])
+  );
+  return `${year}-${month}-${day} ${hour}:${minute} ${dayPeriod}`;
+}
+
+function refreshEditorMetadata() {
+  const d = modalState,
+    s = active;
+  if (d?.kind !== 'edit' || d.uuid !== s?.note.uuid || !d.meta) return;
+  const message = s.messages.find(m => m.id === d.id);
+  if (!message) return;
+  const color = MosaicModel.color(message);
+  modal.style.setProperty('--edit-card-color', color.background);
+  modal.style.setProperty('--edit-card-ink', color.ink);
+  const pinned = MosaicModel.pins(s.settings).includes(message.id);
+  d.pin.setAttribute('aria-label', pinned ? 'Unpin card' : 'Pin card');
+  d.pin.title = pinned ? 'Unpin card' : 'Pin card';
+  d.pin.setAttribute('aria-pressed', String(pinned));
+  d.meta.replaceChildren();
+  const add = (text, className = '') => {
+    if (d.meta.childNodes.length) d.meta.append(el('span', 'metadata-separator', ' · '));
+    const span = el('span', className, text);
+    d.meta.append(span);
+    return span;
+  };
+  if (message.copied) add('Copied');
+  if (message.exported) add('Exported');
+  if (MosaicModel.isImported(message)) add('Imported');
+  const created = detailTimestamp(message.createdAt), lastEdited = detailTimestamp(message.lastEditedAt);
+  if (created || lastEdited) {
+    const timestamp = add('', 'card-timestamp');
+    if (lastEdited) timestamp.append(el('span', 'card-last-edited-time', `Edited ${lastEdited}`));
+    else timestamp.append(el('span', 'card-created-time', `Created ${created}`));
+    if (lastEdited && created) {
+      timestamp.tabIndex = 0;
+      const tooltip = el('span', 'card-created-tooltip', `Created ${created}`);
+      tooltip.id = 'card-created-tooltip';
+      tooltip.setAttribute('role', 'tooltip');
+      timestamp.setAttribute('aria-describedby', tooltip.id);
+      timestamp.append(tooltip);
+    }
+  }
+  if (message.edited && !lastEdited) add('edited', 'card-edited');
+  renderEditorTags(d);
+}
+
+function cardTransitionRect(node) {
+  if (!node?.isConnected) return null;
+  const r = node.getBoundingClientRect(),
+    v = viewport.getBoundingClientRect(),
+    bottom = Math.min(v.bottom, $('capture-composer').getBoundingClientRect().top);
+  const left = Math.max(r.left, v.left),
+    top = Math.max(r.top, v.top),
+    right = Math.min(r.right, v.right),
+    end = Math.min(r.bottom, bottom);
+  return right > left && end > top ? {
+    left,
+    top,
+    width: right - left,
+    height: end - top
+  } : null;
+}
+
+function animateCard(d, closing = false) {
+  cancelAnimationFrame(d.motionFrame);
+  d.motionFrame = 0;
+  cancelAnimationFrame(d.motionStartFrame);
+  d.motionStartFrame = 0;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  if (closing && !d.motionClosing && ['running', 'paused'].includes(d.cardAnimation?.playState)) {
+    // Closing before playback starts should simply reveal the Board card.
+    if (!d.cardAnimation.currentTime) {
+      clearCardMotion(d);
+      return null;
+    }
+    d.motionClosing = true;
+    d.cardAnimation.reverse();
+    return d.cardAnimation;
+  }
+  const node = mounted.get(d.id),
+    source = closing ? cardTransitionRect(node) : d.sourceRect;
+  const target = modal.getBoundingClientRect();
+  if (!source || !target.width || !target.height) return null;
+  d.cardAnimation?.cancel();
+  modal.classList.add('card-is-moving');
+  if (node) {
+    node.style.visibility = 'hidden';
+    d.transitionSource = node;
+  }
+  const small = {
+      transform: `translate(${source.left-target.left}px,${source.top-target.top}px) scale(${source.width/target.width},${source.height/target.height})`
+    },
+    full = {
+      transform: 'translate(0,0) scale(1,1)'
+    };
+  if (isIPhone) {
+    small.borderRadius = '16px';
+    full.borderRadius = '0px';
+  }
+  d.motionClosing = closing;
+  const animation = d.cardAnimation = modal.animate(closing ? [full, small] : [small, full], {
+    duration: 320,
+    easing: 'cubic-bezier(.22,.8,.24,1)',
+    fill: 'both'
+  });
+  // Do not spend animation time rasterizing the first frame. In particular,
+  // a busy first render must not turn the first visible move into an end jump.
+  animation.pause();
+  animation.currentTime = 0;
+  d.motionStartFrame = requestAnimationFrame(() => {
+    d.motionStartFrame = requestAnimationFrame(() => {
+      d.motionStartFrame = 0;
+      if (modalState === d && d.cardAnimation === animation && animation.playState === 'paused' &&
+        animation.currentTime === 0) animation.play();
+    });
+  });
+  // Let the final composited frame settle before releasing its layer.
+  if (!closing) animation.onfinish = () => {
+    if (modalState !== d || d.cardAnimation !== animation) return;
+    d.motionFrame = requestAnimationFrame(() => {
+      d.motionFrame = requestAnimationFrame(() => {
+        if (modalState === d && d.cardAnimation === animation) {
+          clearCardMotion(d);
+          if (d.deferBodyUntilMotion) d.prepareBody();
+        }
+      });
+    });
+  };
+  return animation;
+}
+
+function finishCard(d) {
+  if (modalState !== d) return;
+  if (d.boardDirty) {
+    renderAll();
+    d.boardDirty = false;
+  }
+  cancelAnimationFrame(d.bodyFrame);
+  d.bodyFrame = 0;
+  const animation = animateCard(d, true);
+  if (!animation) {
+    closeModal(true);
+    return;
+  }
+  d.busy = true;
+  d.root.inert = true;
+  animation.onfinish = () => {
+    if (modalState === d) closeModal(true);
+  };
+}
+
+function cardBodyStart(text, settings) {
+  const font = MosaicModel.fontSizes[MosaicModel.appearance(settings).fontSize];
+  const firstLines = Math.ceil(innerHeight / (font.editBody * 1.75)) + 4;
+  return imMarkdown.preview(text, firstLines);
+}
+
+function editorDialog(id = null) {
+  if (!id) {
+    $('capture-input').focus();
+    return;
+  }
+  if (modalState?.kind === 'edit' && modalState.id === id && modalState.uuid === active?.note.uuid) {
+    modalState.body.focus();
+    return;
+  }
+  const s = active;
+  if (s?.titleEntry) {
+    notify('Finish or cancel the current title entry first.');
+    return;
+  }
+  if (!writable(s)) {
+    notify('This note is read only until the notice above is resolved.');
+    return;
+  }
+  const message = s.messages.find(m => m.id === id);
+  if (!message) return;
+  let stashed = unfinishedEdits.get(editKey(s.note.uuid, id));
+  if (stashed?.text === message.text && (stashed.title ?? imFormat.title(message)) === imFormat.title(message) &&
+    JSON.stringify(stashed.tags) === JSON.stringify(message.reactions)) {
+    unfinishedEdits.delete(editKey(s.note.uuid, id));
+    stashed = null;
+  }
+  const restored = stashed?.id === id && stashed.original === message.text && (stashed.originalTitle ?? imFormat
+    .title(message)) === imFormat.title(message) ? stashed : null;
+  const original = message.text,
+    originalTitle = imFormat.title(message),
+    currentTitle = restored?.title ?? originalTitle;
+  const originalNormalized = MosaicModel.normalized(original),
+    titleNormalized = MosaicModel.normalized(currentTitle),
+    originalNewline = (/\r\n|\n|\r/.exec(original) || ['\n'])[0];
+  const sourceRect = cardTransitionRect(mounted.get(id));
+  const initialText = restored?.text ?? original;
+  const d = openModal('edit', 'Edit card');
+  d.sourceRect = sourceRect;
+  Object.assign(d, {
+    id,
+    original,
+    originalTitle,
+    titleValue: currentTitle,
+    titleUnlocked: restored?.titleUnlocked || false,
+    tags: new Set(restored?.tags ?? message.reactions),
+    originalTags: message.reactions,
+    fieldRevision: 0,
+    saveSequence: 0,
+    wantClose: false
+  });
+  const scroller = el('div', 'card-detail-scroll');
+  d.scroll = scroller;
+  d.root.append(scroller);
+  if (stashed && !restored) {
+    scroller.append(el('p', 'dialog-help',
+      'This card changed after your unfinished edit. Your earlier edit is available here to copy before you continue.'
+      ));
+    const earlier = el('textarea', 'transfer-text');
+    earlier.readOnly = true;
+    earlier.value = stashed.text;
+    earlier.setAttribute('aria-label', 'Earlier unfinished edit');
+    scroller.append(earlier);
+  }
+  const title = imWritingTextField(el('textarea', 'editor-title'));
+  title.rows = 1;
+  title.placeholder = 'Title';
+  title.setAttribute('aria-label', 'Card title');
+  title.value = currentTitle;
+  title.enterKeyHint = 'enter';
+  title.hidden = !d.titleUnlocked;
+  const titlePreview = el('h3', 'detail-title', currentTitle);
+  titlePreview.hidden = !currentTitle || d.titleUnlocked;
+  const spoilerReveals = cardSpoilerReveals(id, initialText),
+    startBody = cardBodyStart(initialText, s.settings),
+    bodyEditor = imRichField.create({
+      className: 'editor-body',
+      label: 'Card body',
+      placeholder: 'Text',
+      value: startBody.text,
+      spoilerReveals,
+      readOnly: !startBody.complete,
+      focusOnCheck: !phoneBoard,
+      preferLineBreakSelectionExtent: true
+    }),
+    body = bodyEditor.dom;
+  d.body = body;
+  d.bodyReady = startBody.complete;
+  if (!d.bodyReady) body.setAttribute('aria-busy', 'true');
+  let bodyEdited = false;
+  Object.defineProperty(d, 'currentText', {
+    get() {
+      if (!bodyEdited) return initialText;
+      const value = body.value;
+      if (value === originalNormalized) return original;
+      return originalNewline === '\n' ? value : value.replace(/\n/g, originalNewline);
+    }
+  });
+  d.rememberSpoilers = () => rememberCardSpoilers(id, d.currentText, spoilerReveals);
+  // One scroller owns title, full-height body and trailing metadata. The toolbar
+  // stays outside it; the editor itself never reserves a second scrollbar.
+  // The visual editor is a normal contenteditable block, so CSS owns its
+  // height. Textarea-style zero-height measurement would relayout the entire
+  // Markdown tree repeatedly during opening, typing and width changes.
+  // A bounded first page lets compositor motion start before laying out a
+  // very long visual document. Never expose a partial value to user edits.
+  d.prepareBody = () => {
+    if (modalState !== d || d.bodyReady) return;
+    cancelAnimationFrame(d.bodyFrame);
+    d.bodyFrame = 0;
+    const top = scroller.scrollTop,
+      start = body.selectionStart,
+      end = body.selectionEnd,
+      direction = body.selectionDirection;
+    // An opening caret at the preview's end means the end of the full body.
+    const append = d.pendingEndCaret && start === end && end === body.value.length;
+    d.pendingEndCaret = false;
+    body.value = d.currentText;
+    body.readOnly = false;
+    body.removeAttribute('aria-busy');
+    d.bodyReady = true;
+    d.deferBodyUntilMotion = false;
+    if (!isIPhone || document.activeElement === body) body.setSelectionRange(append ? body.value.length : start,
+      append ? body.value.length : end, direction);
+    scroller.scrollTop = top;
+  };
+  const prepareForInput = event => {
+    if (event.type === 'keydown' && ['Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key))
+      return;
+    if (!d.bodyReady) {
+      if (d.deferBodyUntilMotion) settleCardMotion();
+      else d.prepareBody();
+    }
+  };
+  for (const event of ['pointerdown', 'keydown', 'compositionstart', 'beforeinput', 'paste', 'cut', 'drop']) {
+    body.addEventListener(event, prepareForInput, true);
+    title.addEventListener(event, prepareForInput, true);
+  }
+  const pin = button('Pin card', 'pin', () => safeRun(() => togglePin(s, id)), 'icon-button detail-pin');
+  d.pin = pin;
+  const header = el('div', 'card-detail-heading');
+  header.append(titlePreview, title);
+  scroller.append(header, body);
+  d.unlockTitle = () => {
+    d.prepareBody();
+    d.titleUnlocked = true;
+    title.hidden = false;
+    titlePreview.hidden = true;
+    title.style.height = 'auto';
+    title.style.height = title.scrollHeight + 'px';
+    hideMenu();
+    title.focus();
+  };
+  d.tagBadges = el('div', 'card-detail-tags');
+  d.tagBadges.setAttribute('role', 'list');
+  d.tagBadges.setAttribute('aria-label', 'Emoji tags');
+  modal.append(d.tagBadges);
+  d.tagObserver = new ResizeObserver(() => positionEditorTags(d));
+  d.tagObserver.observe(d.tagBadges);
+  d.toggleTag = tag => {
+    d.tags.has(tag) ? d.tags.delete(tag) : d.tags.add(tag);
+    d.fieldRevision++;
+    renderEditorTags(d);
+    d.scheduleSave();
+  };
+  d.meta = el('div', 'card-detail-meta');
+  d.meta.setAttribute('aria-label', 'Card timestamp and statuses');
+  scroller.append(d.meta);
+  const footer = el('div', 'card-detail-tools');
+  const palette = button('Background options', 'palette', event => colorMenu(id, event));
+  const more = button('Card options', 'more', event => cardMenu(s.messages.find(m => m.id === id), event),
+    'icon-button detail-more');
+  const close = button('Close', null, () => safeRun(() => saveEditor(true)), 'detail-close');
+  d.submit = close;
+  footer.append(bodyEditor.toggle, pin, palette, more, close);
+  d.footer = footer;
+  d.bottom = el('div', 'card-detail-bottom');
+  if (isIPhone) d.bottom.append(d.tagBadges);
+  d.bottom.append(bodyEditor.toolbar, footer);
+  d.root.append(d.bottom);
+  d.updateScroll = () => {
+    if (modalState === d) d.bottom.classList.toggle('has-content-below', scroller.scrollHeight - scroller
+      .clientHeight - scroller.scrollTop > 1);
+  };
+  scroller.addEventListener('scroll', d.updateScroll, {
+    passive: true
+  });
+  if (phoneBoard) {
+    let touch = null;
+    scroller.addEventListener('touchstart', event => {
+      const point = event.touches[0];
+      d.selectingText = cardHasTextSelection(d);
+      cancelAnimationFrame(d.caretFrame);
+      touch = event.touches.length === 1 ? {
+        x: point.clientX,
+        y: point.clientY,
+        at: performance.now(),
+        editable: !!event.target.closest('.editor-body,.editor-title')
+      } : null;
+    }, {
+      passive: true
+    });
+    scroller.addEventListener('touchmove', event => {
+      const point = event.touches[0];
+      if (!touch || !point) return;
+      // Blue handles and long-press caret/selection drags belong to the OS.
+      // Native selection may update before ProseMirror's selection state does.
+      if (d.selectingText || cardHasTextSelection(d) || (touch.editable && performance.now() - touch.at >
+        300)) {
+        d.selectingText = true;
+        touch = null;
+        return;
+      }
+      if (Math.hypot(point.clientX - touch.x, point.clientY - touch.y) > 10) {
+        touch = null;
+        if (modalState === d) dismissCardKeyboard();
+      }
+    }, {
+      passive: true
+    });
+    const endTouch = () => {
+      touch = null;
+      d.selectingText = false;
+    };
+    scroller.addEventListener('touchend', endTouch, {
+      passive: true
+    });
+    scroller.addEventListener('touchcancel', endTouch, {
+      passive: true
+    });
+  }
+  // Measure after layout when the editor resizes, instead of reading the
+  // scroll height synchronously on every keystroke.
+  d.scrollObserver = new ResizeObserver(() => {
+    d.updateScroll();
+    d.revealCaret?.();
+  });
+  for (const element of [scroller, body, header, d.meta]) d.scrollObserver.observe(element);
+  const change = event => {
+    d.fieldRevision++;
+    if (event.target === body) {
+      bodyEdited = true;
+      if (!d.bodyReady) {
+        cancelAnimationFrame(d.bodyFrame);
+        d.bodyFrame = 0;
+        d.bodyReady = true;
+        body.readOnly = false;
+        body.removeAttribute('aria-busy');
+        d.deferBodyUntilMotion = false;
+      }
+    } else {
+      d.titleValue = MosaicModel.normalized(title.value) === titleNormalized ? currentTitle : title.value;
+      if (!title.hidden) {
+        title.style.height = 'auto';
+        title.style.height = title.scrollHeight + 'px';
+      }
+    }
+    d.scheduleSave();
+  };
+  title.addEventListener('input', change);
+  body.addEventListener('im-markdown-change', change);
+  // Serialize/save only at checkpoints, never rebuild the Board on a keystroke.
+  // Keep the same idle and continuous-typing limits as capture drafts.
+  d.scheduleSave = () => {
+    clearTimeout(d.saveTimer);
+    if (modalState !== d || !writable(s) || d.composing) return;
+    const now = Date.now();
+    if (d.saveStarted == null) d.saveStarted = now;
+    d.saveTimer = setTimeout(() => safeRun(() => saveEditor(false)), Math.max(0, Math.min(imDraftIdleMs, d
+      .saveStarted + imDraftCheckpointMs - now)));
+  };
+  for (const field of [title, body]) {
+    field.addEventListener('compositionstart', () => {
+      d.composing = true;
+      clearTimeout(d.saveTimer);
+    });
+    field.addEventListener('compositionend', () => {
+      d.composing = false;
+      d.scheduleSave();
+    });
+  }
+  d.commit = saveEditor;
+  async function saveEditor(closeAfter = true) {
+    if (active !== s || modalState !== d) return false;
+    clearTimeout(d.saveTimer);
+    d.saveStarted = null;
+    if (!writable(s)) {
+      dialogError(d, 'Saving is paused. Your edit is still here; review the saved version before continuing.');
+      return false;
+    }
+    d.wantClose = d.wantClose || closeAfter;
+    const submitted = d.currentText,
+      submittedTitle = d.titleValue,
+      submittedTags = [...d.tags],
+      revision = d.fieldRevision;
+    const source = s.messages.find(m => m.id === id);
+    if (!source || source.text !== d.original || imFormat.title(source) !== d.originalTitle) {
+      dialogError(d,
+        'This card changed since you opened it. Your text is still here; copy it before reopening the card.');
+      return false;
+    }
+    const edited = {
+      ...imFormat.editMessage(source, submitted, submittedTitle),
+      reactions: submittedTags
+    };
+    const changed = submitted !== source.text || imFormat.title(edited) !== imFormat.title(source) || JSON
+      .stringify(edited.reactions) !== JSON.stringify(source.reactions);
+    if (!changed && (!d.wantClose || !s.pending && !s.error && !s.dirty)) {
+      if (restored) unfinishedEdits.delete(editKey(s.note.uuid, id));
+      if (d.wantClose) finishCard(d);
+      return true;
+    }
+    const tagOrder = [...new Set([...(s.settings.reactionOrder || MosaicModel.tags(s.messages, s.settings)), ...d
+      .tags
+    ])];
+    const sequence = ++d.saveSequence;
+    d.busy = d.wantClose;
+    close.disabled = d.wantClose;
+    close.textContent = d.wantClose ? 'Saving…' : 'Close';
+    close.setAttribute('aria-label', 'Close');
+    if (changed) s.cardSavePending = true;
+    const saving = changed ? update(s, {
+      messages: s.messages.map(m => m.id === id ? edited : m),
+      settings: {
+        ...s.settings,
+        reactionOrder: tagOrder,
+        deletedEmojis: (s.settings.deletedEmojis || []).filter(tag => !d.tags.has(tag))
+      }
+    }, false) : persist(s);
+    // The local session now owns this snapshot, including while its host save
+    // waits. A newer edit can replace the queued snapshot before an older ack.
+    d.original = submitted;
+    d.originalTitle = imFormat.title(edited);
+    d.originalTags = submittedTags;
+    d.boardDirty = d.boardDirty || changed;
+    const stored = unfinishedEdits.get(editKey(s.note.uuid, id));
+    if (stored?.text === submitted && (stored.title ?? originalTitle) === submittedTitle && JSON.stringify(stored
+        .tags) === JSON.stringify(submittedTags)) unfinishedEdits.delete(editKey(s.note.uuid, id));
+    s.intents.add({
+      revision: s.revision,
+      finish: () => {
+        if (modalState !== d || sequence !== d.saveSequence) return;
+        d.busy = false;
+        close.disabled = false;
+        close.textContent = 'Close';
+        close.setAttribute('aria-label', 'Close');
+        if (d.error) {
+          d.error.remove();
+          d.error = null;
+        }
+        if (d.wantClose && d.fieldRevision === revision) {
+          finishCard(d);
+          notify('Card updated.');
+        } else {
+          d.wantClose = false;
+          refreshEditorMetadata();
+        }
+      }
+    });
+    try {
+      await saving;
+      return d.fieldRevision === revision;
+    } catch {
+      if (modalState !== d || sequence !== d.saveSequence) return false;
+      d.busy = false;
+      d.wantClose = false;
+      close.disabled = false;
+      close.textContent = 'Retry save';
+      close.setAttribute('aria-label', 'Retry save');
+      dialogError(d, 'Saving was not confirmed. Your text is still here. Retry save before closing.');
+      return false;
+    }
+  }
+  if (phoneBoard) {
+    const caretSpace = el('div', 'card-caret-space');
+    caretSpace.hidden = true;
+    caretSpace.setAttribute('aria-hidden', 'true');
+    scroller.append(caretSpace);
+    d.scrollObserver.observe(bodyEditor.toolbar);
+    // Keyboard resizing does not necessarily move a contenteditable's caret
+    // into its nested scroller. Measure after layout, without refocusing or
+    // changing selection, and never scroll the Board/host document.
+    d.revealCaret = () => {
+      cancelAnimationFrame(d.caretFrame);
+      d.caretFrame = requestAnimationFrame(() => {
+        if (modalState !== d || !d.bodyReady) return;
+        const view = body.imRich.view;
+        const panel = bodyEditor.toolbar.hidden ? null : bodyEditor.toolbar.getBoundingClientRect();
+        // Extend only the scrollable overflow, without changing the card's
+        // intrinsic height when its floating formatting panel is opened.
+        caretSpace.hidden = !panel;
+        caretSpace.style.top = (body.offsetTop + body.offsetHeight + (panel?.height || 0) + 18) + 'px';
+        if (document.activeElement !== body || d.selectingText || cardHasTextSelection(d)) return;
+        const caret = view.coordsAtPos(view.state.selection.head),
+          box = scroller.getBoundingClientRect(),
+          visual = window.visualViewport;
+        const top = Math.max(box.top, visual?.offsetTop || 0) + 12,
+          bottom = Math.min(box.bottom, panel?.top ?? Infinity, (visual?.offsetTop || 0) + (visual?.height ||
+            innerHeight)) - 12;
+        if (bottom <= top) return;
+        if (caret.bottom > bottom) scroller.scrollTop += caret.bottom - bottom;
+        else if (caret.top < top) scroller.scrollTop += caret.top - top;
+      });
+    };
+    document.addEventListener('selectionchange', d.revealCaret);
+    for (const event of ['focus', 'im-markdown-change', 'keyup', 'pointerup']) body.addEventListener(event, d
+      .revealCaret);
+    d.viewportResize = () => {
+      if (modalState !== d) return;
+      const view = window.visualViewport;
+      modal.style.setProperty('--card-view-height', (view?.height || innerHeight) + 'px');
+      modal.style.setProperty('--card-view-top', (view?.offsetTop || 0) + 'px');
+      d.revealCaret();
+    };
+    window.addEventListener('resize', d.viewportResize);
+    window.visualViewport?.addEventListener('resize', d.viewportResize);
+    window.visualViewport?.addEventListener('scroll', d.viewportResize);
+    d.viewportResize();
+  }
+  refreshEditorMetadata();
+  if (!d.bodyReady) {
+    const line = parseFloat(getComputedStyle(body).lineHeight);
+    // Only defer when the prefix already exceeds the final viewport. Thus
+    // replacing it with the full value cannot change the card's outer size.
+    if (scroller.scrollHeight <= scroller.clientHeight + 2 * line || matchMedia('(prefers-reduced-motion: reduce)')
+      .matches) d.prepareBody();
+  }
+  // Restore text focus before motion, with new typing appending to the body.
+  if (isIPhone) modal.focus({
+    preventScroll: true
+  });
+  else {
+    d.pendingEndCaret = !d.bodyReady;
+    body.setSelectionRange(body.value.length, body.value.length);
+    body.focus({
+      preventScroll: true
+    });
+  }
+  scroller.scrollTop = 0;
+  d.updateScroll();
+  if (!isIPhone) {
+    // Keep the original top edge when input changes line wrapping. The inner
+    // scroller takes over once the content reaches the viewport edge.
+    modal.style.setProperty('--card-opening-top', `${modal.getBoundingClientRect().top}px`);
+    modal.classList.add('card-position-anchored');
+  }
+  animateCard(d);
+  if (!d.bodyReady) {
+    if (d.cardAnimation) d.deferBodyUntilMotion = true;
+    else d.bodyFrame = requestAnimationFrame(() => {
+      d.bodyFrame = requestAnimationFrame(() => d.prepareBody());
+    });
+  }
+}
+
+function editCard(id) {
+  editorDialog(id);
+}
+
+function readCard(id) {
+  const s = active,
+    message = s?.messages.find(m => m.id === id);
+  if (!message) return;
+  const d = openModal('read', 'Card'),
+    parts = MosaicModel.preview(message);
+  if (message.replyTo) {
+    const quote = button('Show quoted card', null, () => {
+      closeModal();
+      jumpTo(message.replyTo);
+    }, 'reply-preview');
+    quote.textContent = imMarkdown.snippet(message.replyTo) || 'Quoted message';
+    d.root.append(quote);
+  }
+  const body = el('div', 'reader-body im-rich-display');
+  const spoilerReveals = cardSpoilerReveals(id, message.text);
+  imMarkdown.render(body, imMarkdown.message(message).doc, undefined, {spoilerReveals});
+  d.rememberSpoilers = () => rememberCardSpoilers(id, message.text, spoilerReveals);
+  d.root.append(el('h3', 'reader-title', parts.title), body, el('p', 'reader-meta', metaText(message)));
+  const tags = el('div', 'reader-tags');
+  for (const tag of message.reactions) tags.append(el('span', 'card-tag', tag));
+  d.root.append(tags);
+  actions(d, [button('Copy', 'copy', () => safeRun(() => copyRecords(s, [message])), 'secondary-button'), button(
+    'Reply', 'reply', () => replyTo(id), 'secondary-button'), button('Edit', 'edit', () => editCard(id),
+    'primary-button')]);
+}
+
+/* Card commands, transfers, and recovery dialogs. */
+function replyTo(id) {
+  const s = active,
+    message = s.messages.find(m => m.id === id);
+  if (!message || !writable(s)) return;
+  closeModal(true);
+  safeRun(() => update(s, {
+    reply: MosaicModel.reply(message, s.note.uuid)
+  }, false));
+  $('capture-input').focus();
+}
+
+function jumpTo(reply) {
+  const s = active,
+    target = MosaicModel.target(s.messages, reply, s.note.uuid);
+  if (!target) {
+    notify('The original message is not in this note. The quoted text is still preserved.');
+    return;
+  }
+  s.locatedId = target.id;
+  setTimeout(() => {
+    if (s.locatedId === target.id) s.locatedId = null;
+  }, 2200);
+  s.view.query = '';
+  s.view.tag = '';
+  s.view.pinned = false;
+  $('search').value = '';
+  renderAll();
+  const item = layout.byId?.get(target.id);
+  if (!item) return;
+  const origin = board.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
+  const bounds = viewport.getBoundingClientRect(),
+    top = Math.max(bounds.top, document.querySelector('.board-toolbar').getBoundingClientRect().bottom + 12),
+    bottom = Math.min(bounds.bottom, $(s.view.selecting ? 'selection-bar' : 'capture-composer')
+      .getBoundingClientRect().top - 12);
+  viewport.scrollTop = origin + item.y - (top - bounds.top) - Math.max(0, (bottom - top - item.height) / 2);
+  renderWindow();
+  const node = mounted.get(target.id);
+  node?.classList.add('located');
+  setTimeout(() => node?.classList.remove('located'), 2100);
+}
+
+function deleteCards(s, ids) {
+  if (!ids.size || !writable(s)) return;
+  confirmAction(`Move ${ids.size===1?'this card':ids.size+' cards'} to Trash?`,
+    'You can restore these cards from Trash in the three-dot menu.', 'Move to Trash', async () => {
+      for (const id of ids) s.view.selected.delete(id);
+      if (!s.view.selected.size) s.view.selecting = false;
+      rememberSelection();
+      await update(s, {
+        trash: {ids, action: 'move'}
+      });
+    }, true);
+}
+
+function openTrash() {
+  const s = active;
+  if (!s || trashView) return;
+  flushCapture(s);
+  searchOpen = false;
+  renderSearchControls();
+  s.view.scroll = viewport.scrollTop;
+  $('app').classList.add('im-trash-open');
+  trashView = imCreateTrashView({
+    variant: 'board',
+    color: card => MosaicModel.color(card).background,
+    close: () => closeTrash(),
+    change: (action, ids) => active?.note.uuid === s.note.uuid && writable() && update(active, {trash: {ids, action}})
+  });
+  $('app').append(trashView.root);
+  trashView.update(imFormat.readTrash(s.note), writable(s));
+  trashView.focus();
+}
+
+function closeTrash(redraw = true) {
+  if (!trashView) return;
+  trashView.destroy();
+  trashView.root.remove();
+  trashView = null;
+  $('app').classList.remove('im-trash-open');
+  if (redraw) renderAll();
+  viewport.scrollTop = active.view.scroll;
+  if (redraw) $('more-button').focus();
+}
+
+function applyTransferMarks(s) {
+  const intents = transferMarks.get(s?.note.uuid);
+  if (!intents || !writable(s) || s.error) return Promise.resolve();
+  const next = s.messages.map(message => {
+    const intent = intents.get(message.id);
+    if (!intent || intent.text !== message.text) return message;
+    let result = message;
+    for (const flag of intent.flags)
+      if (!message[flag]) result = {
+        ...result,
+        [flag]: true
+      };
+    return result;
+  });
+  let pending = Promise.resolve();
+  if (next.some((message, i) => message !== s.messages[i])) pending = update(s, {
+    messages: next
+  });
+  transferMarks.delete(s.note.uuid);
+  return pending;
+}
+
+function mark(s, records, flag) {
+  const uuid = s.note.uuid,
+    intents = transferMarks.get(uuid) || new Map();
+  for (const record of records) {
+    const old = intents.get(record.id),
+      flags = old?.text === record.text ? old.flags : new Set();
+    flags.add(flag);
+    intents.set(record.id, {
+      text: record.text,
+      flags
+    });
+  }
+  transferMarks.set(uuid, intents);
+  return active?.note.uuid === uuid ? applyTransferMarks(active) : Promise.resolve();
+}
+async function copyRecords(s, records) {
+  if (!records.length) return;
+  const text = records.map(m => m.text).join('\n\n');
+  if (await imWriteClipboard(text)) {
+    notify('Copied to clipboard.');
+    await mark(s, records, 'copied');
+  } else manualCopyDialog(s, records, text, 'copied');
+}
+async function exportRecords(s, records) {
+  if (!records.length) {
+    notify('There are no cards to export.');
+    return;
+  }
+  const text = imTransfer.create(records.map(m => ({
+    ...m,
+    exported: true
+  })), s.settings, s.note.uuid);
+  if (await imWriteClipboard(text)) {
+    notify('Export copied. Open another note and choose Import from clipboard.');
+    await mark(s, records, 'exported');
+  } else manualCopyDialog(s, records, text, 'exported');
+}
+
+function manualCopyDialog(s, records, text, flag) {
+  if (active !== s) return;
+  const d = openModal('copy', flag === 'exported' ? 'Export cards' : 'Copy');
+  d.root.append(el('p', 'dialog-help',
+    'Automatic copying was blocked. Select and copy the text below, or try the Copy button.'));
+  const field = el('textarea', 'transfer-text');
+  field.value = text;
+  field.readOnly = true;
+  field.setAttribute('aria-label', 'Text to copy');
+  d.root.append(field);
+  let marked = false;
+  // Only a successful programmatic clipboard write marks status. A browser's
+  // ordinary copy event cannot prove the system clipboard accepted the text.
+  actions(d, [button('Close', null, () => closeModal(), 'secondary-button'), button('Copy', null, async () => {
+    if (await imWriteClipboard(text)) {
+      if (!marked) {
+        marked = true;
+        safeRun(() => mark(s, records, flag));
+      }
+      notify('Copied to clipboard.');
+    } else dialogError(d,
+      'Clipboard access is still blocked. You can select the text and copy it manually.');
+  }, 'primary-button')]);
+  field.focus();
+  field.select();
+}
+
+function importDialog() {
+  const s = active;
+  if (!writable(s)) return;
+  const d = openModal('import', 'Import');
+  d.root.append(el('p', 'dialog-help',
+    'Paste an export from Mosaic or the IM-style editor. Your existing cards will be kept.'));
+  const field = el('textarea', 'transfer-text');
+  field.placeholder = 'Paste your exported messages here…';
+  field.setAttribute('aria-label', 'Import text');
+  d.root.append(field);
+  const summary = el('p', 'dialog-help', '');
+  d.root.append(summary);
+  const apply = async clear => {
+    const payload = imTransfer.read(field.value);
+    if (!payload.ok) {
+      dialogError(d, payload.error);
+      return;
+    }
+    if (active !== s || modalState !== d) return;
+    const merged = imTransfer.merge(s.messages, payload, imFormat.readTrash(s.note));
+    d.busy = true;
+    normal.disabled = true;
+    combined.disabled = true;
+    try {
+      await update(s, {
+        messages: merged.messages
+      });
+      if (modalState === d) {
+        closeModal(true);
+        notify(
+          `${merged.added.length} imported${merged.skipped?', '+merged.skipped+' duplicates skipped':''}.`);
+        if (clear) clearClipboardDialog();
+      }
+    } catch {
+      dialogError(d,
+        'Import saving was not confirmed. The imported text is still available. Keep this editor open and use Retry save.'
+        );
+    } finally {
+      d.busy = false;
+      normal.disabled = false;
+      combined.disabled = false;
+    }
+  };
+  const normal = button('Import', null, () => safeRun(() => apply(false)), 'primary-button');
+  const combined = button('Import and clear clipboard', null, () => safeRun(() => apply(true)),
+    'secondary-button danger');
+  actions(d, [button('Cancel', null, () => closeModal(), 'secondary-button'), normal, combined]);
+  const preview = () => {
+    const parsed = imTransfer.read(field.value);
+    summary.textContent = parsed.ok ? `${parsed.messages.length} cards ready to import.` : field.value ?
+      'Paste a complete message export.' : '';
+  };
+  field.addEventListener('input', preview);
+  // Reading is requested only after the user explicitly opens Import.
+  const initial = field.value;
+  try {
+    navigator.clipboard.readText().then(text => {
+      if (modalState === d && field.value === initial) {
+        field.value = text;
+        preview();
+      }
+    }).catch(() => {});
+  } catch {}
+  field.focus();
+}
+
+function clearClipboardDialog() {
+  confirmAction('Clear your clipboard?',
+    'This empties the current clipboard. Clipboard history and other devices are outside Mosaic’s control.',
+    'Clear clipboard', async () => {
+      if (!await imClearClipboard()) throw new Error(
+        'Clipboard clearing was blocked by this app. Your clipboard has not been confirmed cleared.');
+      notify('Clipboard cleared.');
+    }, true);
+}
+
+function statusDialog(ids) {
+  const s = active;
+  if (!writable(s)) return;
+  const d = openModal('statuses', 'Clear message statuses');
+  d.root.append(el('p', 'dialog-help', ids ? `${ids.size} selected cards.` :
+    'All cards in this note, including cards hidden by filters.'));
+  const options = el('div', 'status-options'),
+    flags = new Set(),
+    help = el('p', 'dialog-help', imStatusClearHelp(flags));
+  for (const [key, label] of Object.entries(imClearableStatuses)) {
+    const row = el('label'),
+      check = el('input');
+    check.type = 'checkbox';
+    check.addEventListener('change', () => {
+      check.checked ? flags.add(key) : flags.delete(key);
+      save.disabled = !flags.size;
+      help.textContent = imStatusClearHelp(flags);
+    });
+    row.append(check, document.createTextNode(label));
+    options.append(row);
+  }
+  d.root.append(options, help);
+  const save = button('Clear selected statuses', null, async () => {
+    if (d.busy || active !== s || modalState !== d || !writable(s) || !flags.size) return;
+    d.busy = true;
+    save.disabled = true;
+    options.querySelectorAll('input').forEach(input => input.disabled = true);
+    try {
+      await update(s, {
+        messages: MosaicModel.clearStatuses(s.messages, flags, ids)
+      });
+      if (modalState === d) closeModal(true);
+      notify('Statuses cleared.');
+    } catch (error) {
+      dialogError(d, error.message);
+    } finally {
+      d.busy = false;
+      if (modalState === d) {
+        save.disabled = !flags.size || !writable(s);
+        options.querySelectorAll('input').forEach(input => input.disabled = !writable(s));
+      }
+    }
+  }, 'primary-button');
+  save.disabled = true;
+  actions(d, [button('Cancel', null, () => closeModal(), 'secondary-button'), save]);
+}
+
+function mergeDialog() {
+  const s = active,
+    ids = new Set(s.view.selected),
+    records = s.messages.filter(m => ids.has(m.id));
+  if (records.length < 2) {
+    notify('Select at least two cards to merge.');
+    return;
+  }
+  const preview = imFormat.mergeText(records),
+    snapshot = JSON.stringify(records);
+  const d = confirmAction(`Merge ${records.length} cards?`,
+    'Text stays in note order. Tags and pins are combined. Copied and Exported reset. Saved quotes stay visible, and links to the other selected cards may stop jumping.',
+    'Merge selected', async () => {
+      if (JSON.stringify(s.messages.filter(m => ids.has(m.id))) !== snapshot) throw new Error(
+        'These cards changed. Open a fresh merge preview.');
+      const result = MosaicModel.merge(s.messages, s.settings, ids);
+      s.view.selected = new Set([result.id]);
+      rememberSelection();
+      await update(s, result);
+    });
+  const field = el('textarea', 'transfer-text');
+  field.readOnly = true;
+  field.value = preview;
+  field.setAttribute('aria-label', 'Merged card preview');
+  d.root.insertBefore(field, d.root.lastChild);
+}
+
+function recoveryDialog(s) {
+  flushCapture(s);
+  const d = openModal('recovery', 'Review your text');
+  d.root.append(el('p', 'dialog-help',
+    'Copy this text somewhere safe before closing the editor. Mosaic will not automatically overwrite a different saved version.'
+    ));
+  const field = el('textarea', 'transfer-text');
+  field.readOnly = true;
+  field.value = s.note.content.text || '';
+  field.setAttribute('aria-label', 'Current local note text');
+  d.root.append(field);
+  if (s.titleEntry) {
+    const title = el('textarea', 'transfer-text');
+    title.readOnly = true;
+    title.value = s.titleEntry.text;
+    title.setAttribute('aria-label', 'Unfinished title');
+    d.root.append(title);
+  }
+  for (const entry of unfinishedEdits.values())
+    if (entry.noteId === s.note.uuid) {
+      const edit = el('textarea', 'transfer-text');
+      edit.readOnly = true;
+      edit.value = (entry.title ? 'title: ' + JSON.stringify(entry.title) + '\n\n' : '') + entry.text;
+      edit.setAttribute('aria-label', 'Unfinished card edit');
+      d.root.append(edit);
+    }
+  actions(d, [button('Close', null, () => closeModal(), 'secondary-button'), button('Copy local text', null,
+  async () => {
+      if (await imWriteClipboard(field.value)) notify('Local text copied.');
+      else {
+        field.focus();
+        field.select();
+        dialogError(d, 'Automatic copying was blocked. Copy the selected text manually.');
+      }
+    }, 'primary-button')]);
+  if (s.remote) {
+    d.root.append(el('p', 'dialog-help', 'Standard Notes also supplied this saved version:'));
+    const remote = el('textarea', 'transfer-text');
+    remote.value = s.remote.content?.text || '';
+    remote.readOnly = true;
+    remote.setAttribute('aria-label', 'Standard Notes version');
+    d.root.append(remote);
+    actions(d, [button('Use Standard Notes version', null, () => confirmAction('Use the saved version?',
+      'Copy your local text first. This discards the unconfirmed local changes shown above.',
+      'Use saved version', () => receive(s.remote, true), true), 'secondary-button danger')]);
+  }
+}
+
+function aboutDialog() {
+  const d = openModal('about', 'Mosaic · ' + MOSAIC_VERSION);
+  d.root.append(el('p', 'about-copy',
+    'Each card is the same message your IM-style editor reads. All text is body text unless you explicitly add a title from its context menu. There is no separate copy of your notes.'
+    ));
+  d.root.append(el('p', 'about-copy',
+    'Your note content is saved through Standard Notes. Mosaic has no analytics, independent cloud service, or browser-storage copy. Saving still submits a complete note; very large active notes can reach Standard Notes’ sync limits.'
+    ));
+  d.root.append(el('p', 'about-copy',
+    'New-card drafts and open-card edits autosave after a 0.7-second typing pause, with checkpoints every 6 seconds of continuous typing. Enter adds a line. Close and leaving the editor submit pending edits immediately. Failed saves remain here for retry; different saved versions require review.'
+    ));
+  d.root.append(el('p', 'about-copy',
+    'In Custom Order, drag cards to arrange them. On a phone, hold still, then drag; release without moving to open the menu. With a card focused, Alt+Up/Down also changes its position. Reset card order restores newest-first order. In By Date, click a date to select its cards. Pinned cards stay in their section in both views.'
+    ));
+  const p = el('p', 'about-copy'),
+    a = el('a', '', 'Source, installation & privacy details');
+  a.href = 'https://github.com/joshuazang/IM-style-editor/tree/main/mosaic';
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  p.append(a);
+  d.root.append(p);
+}
+
+/* Initialize Mosaic and wire the Board, Card view, and host events. */
+const $ = id => document.getElementById(id);
+
+function el(tag, className = '', text) {
+  const node = document.createElement(tag);
+  if (tag === 'input' || tag === 'textarea') imPrivateTextField(node);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(label, icon, handler, className = 'icon-button') {
+  const node = el('button', className);
+  node.type = 'button';
+  node.setAttribute('aria-label', label);
+  node.title = label;
+  if (icon) node.append(mosaicIcon(icon));
+  else node.textContent = label;
+  if (handler) node.addEventListener('click', event => {
+    event.stopPropagation();
+    handler(event);
+  });
+  return node;
+}
+const cardTimestampFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit'
+});
+const isIPhone = /\biPhone\b/i.test(navigator.userAgent);
+const phoneBoard = navigator.userAgentData?.mobile === true ||
+  /\biPhone\b|\biPod\b|Android.*\bMobile\b|Windows Phone/i.test(navigator.userAgent);
+const boardPreviewRatio = phoneBoard ? 8 : 14,
+  boardPinnedRatio = phoneBoard ? 6 : 8;
+document.documentElement.classList.toggle('is-iphone', isIPhone);
+document.documentElement.classList.toggle('is-phone', phoneBoard);
+const modal = $('modal'),
+  menu = $('menu'),
+  viewport = $('viewport'),
+  board = $('board');
+let active = null,
+  trashView = null,
+  modalState = null,
+  cardBackSwipe = null,
+  toastTimer, frame = 0,
+  searchOpen = false,
+  menuFromTouch = false,
+  menuPress = false,
+  dateOpen = false,
+  layout = {
+    items: [],
+    headings: [],
+    height: 0,
+    count: 0
+  };
+let mounted = new Map(),
+  selectionPreferences = Object.create(null),
+  searchPanelFit = null;
+let dragPreview = null;
+let captureEditor;
+const boardMotion = new MosaicBoardMotion(board, viewport);
+const boardDrag = new MosaicBoardDrag({
+  board,
+  viewport,
+  canStart: () => canReorderBoard() && !active.view.selecting && !modal.open && menu.hidden,
+  canContinue: () => !!dragPreview && dragPreview.session === active && canReorderBoard() && !active.view.selecting &&
+    !modal.open && menu.hidden,
+  onClearCapture: () => {
+    outsideCapture = null;
+    window.getSelection()?.removeAllRanges();
+  },
+  onStart: id => {
+    if (!canReorderBoard()) return false;
+    dragPreview = {
+      session: active,
+      id,
+      settings: active.settings,
+      pins: new Set(MosaicModel.pins(active.settings))
+    };
+    return true;
+  },
+  getLayout: () => layout,
+  hitRect: item => mounted.get(item.message.id)?.getBoundingClientRect(),
+  candidates: y => {
+    const nearby = MosaicModel.visible(layout, y - 400, y + 400),
+      seen = new Set(nearby.map(item => item.message.id));
+    // A moving card can still be visible far from its final layout position.
+    for (const id of mounted.keys()) {
+      const item = layout.byId.get(id);
+      if (item && !seen.has(id)) {
+        nearby.push(item);
+        seen.add(id);
+      }
+    }
+    return nearby.length ? nearby : y < 0 ? layout.items.slice(0, 3) : layout.items.slice(-3);
+  },
+  getBounds: () => {
+    const bounds = viewport.getBoundingClientRect();
+    return {
+      top: bounds.top,
+      bottom: Math.min(bounds.bottom, $('capture-composer').getBoundingClientRect().top - 8)
+    };
+  },
+  sameSection: (id, target) => dragPreview.pins.has(id) === dragPreview.pins.has(target),
+  getSlot: id => {
+    const item = layout.byId?.get(id),
+      origin = board.getBoundingClientRect();
+    return item ? {
+      left: origin.left + item.x,
+      top: origin.top + item.y
+    } : null;
+  },
+  onPreview: (id, target, after) => {
+    const s = active;
+    let settings = MosaicModel.moveCard(s.messages, dragPreview.settings, id, target, after);
+    if (settings === dragPreview.settings) settings = MosaicModel.moveCard(s.messages, dragPreview.settings,
+      id, target, !after);
+    if (settings === dragPreview.settings) return;
+    const before = boardMotion.snapshot(mounted);
+    dragPreview.settings = settings;
+    reflowBoard();
+    boardMotion.move(before, mounted);
+  },
+  onDrop: () => {
+    const preview = dragPreview;
+    dragPreview = null;
+    if (preview?.session !== active || !canReorderBoard()) return;
+    const current = MosaicModel.ordered(active.messages, active.settings),
+      next = MosaicModel.ordered(active.messages, preview.settings);
+    // Keep the preview's measured geometry on drop instead of rebuilding it
+    // from estimates while the lifted card is landing.
+    if (next.some((message, i) => message.id !== current[i].id)) safeRun(() => update(active, {
+      settings: preview.settings
+    }, false));
+    else renderWindow();
+  },
+  onCancel: redraw => {
+    const before = redraw ? boardMotion.snapshot(mounted) : null;
+    dragPreview = null;
+    if (redraw) {
+      reflowBoard();
+      boardMotion.move(before, mounted);
+    }
+  },
+  onSettled: () => renderWindow()
+});
+const viewMemory = new Map(),
+  unfinishedEdits = new Map();
+// Only unconfirmed sessions and deferred status intents survive note switches.
+// Both are working memory; no text or recovery copy is written to browser storage.
+const retainedSessions = new Map(),
+  transferMarks = new Map();
+const editKey = (uuid, id) => JSON.stringify([uuid, id]);
+
+function latestUnfinished(uuid) {
+  let latest;
+  for (const entry of unfinishedEdits.values())
+    if (entry.noteId === uuid) latest = entry;
+  return latest;
+}
+const saveFeedback = new ImSaveFeedback(() => renderStatus());
+const pf = new MosaicRelay({
+  targetWindow: window,
+  options: {
+    coallesedSaving: false,
+    acceptsThemes: false
+  },
+  onReady: () => {
+    const saved = pf.getComponentDataValueForKey('mosaicSelectionsV1');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved))
+      for (const [id, ids] of Object.entries(saved)) {
+        if (Array.isArray(ids) && ids.every(imFormat.validId)) selectionPreferences[id] = ids;
+      }
+    pf.streamContextItem(receive);
+  }
+});
+
+function notify(text) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => $('toast').hidden = true, 5000);
+}
+
+function safeRun(action) {
+  try {
+    Promise.resolve(action()).catch(error => notify(error.message || 'The action could not be completed.'));
+  } catch (error) {
+    notify(error.message);
+  }
+}
+/* A hold only arms the menu. Release opens it; movement/cancellation never does. */
+function bindBoardContextMenu(node, open, canHold) {
+  let gesture = null,
+    timer = 0,
+    suppressUntil = 0;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = 0;
+    gesture = null;
+  };
+  node.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch' || event.isPrimary === false || event.target.closest(
+        'button,input,textarea,select,[contenteditable],#menu') || !canHold()) return;
+    cancel();
+    gesture = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      scroll: viewport.scrollTop,
+      ready: false
+    };
+    const current = gesture;
+    timer = setTimeout(() => {
+      if (gesture !== current || !node.isConnected || !canHold()) {
+        cancel();
+        return;
+      }
+      window.getSelection()?.removeAllRanges();
+      current.ready = true;
+      outsideCapture = null;
+      timer = 0;
+    }, 520);
+  });
+  node.addEventListener('pointermove', event => {
+    if (gesture && event.pointerId === gesture.id && Math.hypot(event.clientX - gesture.x, event.clientY -
+        gesture.y) > 10) cancel();
+  });
+  node.addEventListener('pointerup', event => {
+    const held = gesture;
+    if (!held || held.id !== event.pointerId) return;
+    cancel();
+    if (!held.ready || !canHold() || Math.abs(viewport.scrollTop - held.scroll) > 2) return;
+    suppressUntil = performance.now() + 800;
+    outsideCapture = null;
+    open({
+      clientX: held.x,
+      clientY: held.y,
+      currentTarget: node,
+      anchor: node.getBoundingClientRect(),
+      touch: true
+    });
+  });
+  for (const name of ['pointercancel', 'pointerleave']) node.addEventListener(name, cancel);
+  node.addEventListener('click', event => {
+    if (performance.now() < suppressUntil && event.detail !== 0 && !event.target.closest('#menu')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  node.addEventListener('contextmenu', event => {
+    if (event.target.closest('#menu')) return;
+    const touch = !!gesture || event.pointerType === 'touch' || (matchMedia(
+      '(pointer:coarse) and (hover:none)').matches && event.pointerType !== 'mouse');
+    if (touch && event.target.closest('input,textarea,select,[contenteditable]')) return;
+    event.preventDefault();
+    if (!touch) open(event);
+  });
+}
+// iOS keyboards may issue beforeinput without a useful keydown. Shift+Enter
+// remains a native line break; neither path submits an IME confirmation key.
+function bindSubmitField(field, submit, {
+  composing = () => false,
+  newline
+} = {}) {
+  let allowLineBreak = false,
+    ime = false;
+  const allowThisEvent = () => {
+    allowLineBreak = true;
+    setTimeout(() => allowLineBreak = false, 0);
+  };
+  field.addEventListener('compositionstart', () => ime = true);
+  field.addEventListener('compositionend', () => ime = false);
+  field.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    if (event.isComposing || event.keyCode === 229 || ime || composing()) {
+      allowThisEvent();
+      return;
+    }
+    if (event.shiftKey) {
+      allowThisEvent();
+      if (newline) {
+        event.preventDefault();
+        newline();
+      }
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) submit();
+  });
+  field.addEventListener('beforeinput', event => {
+    if (!['insertLineBreak', 'insertParagraph'].includes(event.inputType) || allowLineBreak || event
+      .isComposing || ime || composing()) return;
+    event.preventDefault();
+    submit();
+  });
+}
+
+function newView(uuid) {
+  const old = viewMemory.get(uuid);
+  return old || {
+    query: '',
+    tag: '',
+    pinned: false,
+    selecting: false,
+    selected: new Set(selectionPreferences[uuid] || []),
+    scroll: 0
+  };
+}
+
+function rememberSelection() {
+  if (!active) return;
+  if (active.view.selected.size) selectionPreferences[active.note.uuid] = [...active.view.selected];
+  else delete selectionPreferences[active.note.uuid];
+  if (active.demo) return;
+  try {
+    const data = {
+      ...pf.component.data,
+      mosaicSelectionsV1: {
+        ...selectionPreferences
+      }
+    };
+    pf.component.data = data;
+    pf.postMessage('set-component-data', {
+      componentData: data
+    }, reply => {
+      if (reply?.error) notify('Selection preferences could not be saved. Your cards are unchanged.');
+    });
+  } catch {
+    notify('Selection preferences could not be saved. Your cards are unchanged.');
+  }
+}
+$('date-filter-button').append(mosaicToolbarIcon('calendarSearch'));
+$('date-filter-button').addEventListener('click', () => {
+  dateOpen = !dateOpen;
+  renderDateControls();
+});
+
+function demo() {
+  if (pf.component.sessionKey) return;
+  const thoughts = [
+    ['Reading notes', 'Start a list of passages to revisit.\nKeep questions alongside the page numbers.', [
+    '📓']],
+    ['The evidence exam',
+      'Start with the problem, not the pile.\n\nToday: revisit the cases on hearsay. Write one clear example for each exception.',
+      ['1️⃣', '📚']
+    ],
+    ['A cabinet of curiosities',
+      'Deep-sea maps, lost observatories, impossible creatures. A place for the questions that lead somewhere unexpected.',
+      ['💡']
+    ],
+    ['Today', 'Finish the evidence outline.\nRead the assigned cases.', ['📍']],
+    ['Weekend, slowly',
+      'Find a quiet café.\nBring the book with the folded corner.\nLeave room for nothing in particular.', ['📓']
+    ],
+    ['Project notes', 'Search above the cards.\nUse emoji to group related notes.', ['💡']],
+    ['Reading list', 'The Book of Disquiet\nA Field Guide to Getting Lost\nThe Order of Time', ['📚']],
+    ['A question for tomorrow', 'What is the smallest useful next step?', ['2️⃣']],
+    ['Completed', 'Reading for this week.\nFirst draft of the case summary.', ['✅']],
+    ['Ocean, after dark', 'Lanternfish, silent submarines, a notebook full of half-drawn constellations.', [
+      '📓']],
+    ['Essay outline', 'Introduction\nMain argument\nCounterargument\nConclusion', []],
+    ['The idea parking lot',
+      'A better desk lamp.\nA short essay about attention.\nA walking route with no destination.', ['3️⃣', '💡']
+    ],
+    ['A sentence to keep', '“Attention is the beginning of devotion.”', ['📍']],
+    ['For the next study session', 'Open the outline. Read one page. Start with ten minutes.', ['1️⃣']]
+  ];
+  const messages = thoughts.map(([title, body, reactions], i) => ({
+    id: imFormat.newId(),
+    text: title + '\n' + body,
+    reactions,
+    createdAt: new Date(Date.now() - (i + 1) * 36e5).toISOString(),
+    ...(i === 1 ? {
+      edited: true
+    } : {})
+  }));
+  const settings = {
+    reactionOrder: ['1️⃣', '2️⃣', '3️⃣', '📓', '📚', '✅', '💡', '📍'],
+    pinnedMessageIds: [messages[3].id, messages[1].id]
+  };
+  receive({
+    uuid: 'mosaic-demo',
+    mosaicDemo: true,
+    content_type: 'Note',
+    content: {
+      title: 'Sample notes',
+      text: imFormat.portable(messages, settings, '')
+    }
+  });
+  active.demo = true;
+  renderAll();
+}
+
+$('pin-filter-icon').append(mosaicIcon('pin'));
+$('more-button').append(mosaicToolbarIcon('more'));
+$('search-button').append(mosaicToolbarIcon('searchTags'));
+$('clear-filter').append(mosaicToolbarIcon('cancel'));
+$('search-button').addEventListener('click', toggleSearch);
+$('change-filter').addEventListener('click', toggleSearch);
+$('clear-filter').addEventListener('click', () => {
+  if (!active) return;
+  Object.assign(active.view, {
+    query: '',
+    tag: '',
+    pinned: false
+  });
+  $('search').value = '';
+  searchOpen = false;
+  renderAll();
+});
+$('more-button').addEventListener('click', mainMenu);
+captureEditor = imRichField.create({
+  id: 'capture-input',
+  label: 'Take a note',
+  placeholder: 'Take a note…',
+  capture: true,
+  sendButton: true,
+  onSubmit: () => safeRun(() => submitCapture())
+});
+const originalCapture = $('capture-field');
+originalCapture.replaceWith(captureEditor.wrapper);
+$('capture-input').addEventListener('im-markdown-change', inputCapture);
+$('capture-input').addEventListener('blur', () => flushCapture());
+$('capture-input').addEventListener('compositionstart', () => {
+  if (active) {
+    active.composing = true;
+    clearTimeout(active.captureTimer);
+  }
+});
+$('capture-input').addEventListener('compositionend', () => {
+  const s = active;
+  if (!s) return;
+  s.composing = false;
+  // The final input event may follow compositionend in the same browser task.
+  setTimeout(() => {
+    if (active !== s) return;
+    if ($('capture-input').value !== MosaicModel.normalized(s.titleEntry?.text ?? s.captureValue))
+      inputCapture();
+    else if (s.captureStarted != null) scheduleCaptureSave(s);
+    const request = s.submitAfterComposition;
+    s.submitAfterComposition = null;
+    if (request) safeRun(() => submitCapture(s, request.tag));
+  }, 0);
+});
+let outsideCapture = null;
+
+function outsideCaptureTarget(target) {
+  return !target.closest(
+    '#capture-composer,dialog,#notice,#menu,.im-format-toolbar,.card-tag,.board-date-select,#more-button,#search-button,#change-filter,#search-tags-panel'
+    );
+}
+
+function captureHasSelection() {
+  return !captureEditor.view.state.selection.empty || hasDOMSelectionIn(captureEditor.dom);
+}
+// Send on a deliberate outside click. A selection gesture may emit a click
+// outside the input even though its press (or native selection handle) did not.
+document.addEventListener('pointerdown', event => {
+  outsideCapture = null;
+  if (!active || active.titleEntry || event.button !== 0 || !event.isPrimary || event.shiftKey || event
+    .ctrlKey || event.metaKey || event.altKey) return;
+  if (document.activeElement !== captureEditor.dom || !outsideCaptureTarget(event.target) ||
+    captureHasSelection()) return;
+  outsideCapture = {
+    session: active,
+    tag: active.view.tag,
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    released: false
+  };
+}, true);
+document.addEventListener('pointercancel', event => {
+  if (outsideCapture?.id === event.pointerId) outsideCapture = null;
+}, true);
+document.addEventListener('pointermove', event => {
+  if (outsideCapture?.id === event.pointerId && Math.hypot(event.clientX - outsideCapture.x, event.clientY -
+      outsideCapture.y) > 9) outsideCapture = null;
+}, true);
+document.addEventListener('pointerup', event => {
+  const pending = outsideCapture;
+  if (!pending || pending.id !== event.pointerId) return;
+  if (!outsideCaptureTarget(event.target) || captureHasSelection()) {
+    outsideCapture = null;
+    return;
+  }
+  pending.released = true;
+  setTimeout(() => {
+    if (outsideCapture === pending) outsideCapture = null;
+  }, 700);
+}, true);
+document.addEventListener('click', event => {
+  const pending = outsideCapture;
+  outsideCapture = null;
+  if (!pending?.released || pending.session !== active || event.detail === 0 || (event.pointerId !==
+      undefined && event.pointerId !== pending.id)) return;
+  if (active.titleEntry || !menu.hidden || modal.open || !outsideCaptureTarget(event.target) ||
+    captureHasSelection()) return;
+  safeRun(() => submitCapture(pending.session, pending.tag));
+}, true);
+$('pinned-filter').addEventListener('click', () => {
+  if (active) {
+    active.view.pinned = !active.view.pinned;
+    viewport.scrollTop = 0;
+    searchOpen = false;
+    renderAll();
+  }
+});
+$('search').addEventListener('input', event => {
+  if (active) {
+    active.view.query = event.target.value;
+    viewport.scrollTop = 0;
+    renderAll();
+  }
+});
+$('search').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    searchOpen = false;
+    renderSearchControls();
+    viewport.focus();
+  }
+});
+$('empty-action').addEventListener('click', () => {
+  if (!active) return;
+  if (active.view.query || active.view.tag || active.view.pinned) {
+    Object.assign(active.view, {
+      query: '',
+      tag: '',
+      pinned: false
+    });
+    $('search').value = '';
+    renderAll();
+  } else editorDialog();
+});
+$('preview-button').addEventListener('click', demo);
+// Scrolling is navigation, not an intention to hover a card. A fresh mouse
+// movement restores hover after scrolling; a stationary cursor never lights up
+// whichever card happens to move underneath it. No timers or saves are needed.
+let boardScrollAt = 0,
+  boardMousePoint = null;
+
+function suppressBoardHover() {
+  boardScrollAt = performance.now();
+  board.classList.add('is-scrolling');
+}
+viewport.addEventListener('scroll', () => {
+  suppressBoardHover();
+  scheduleWindow();
+}, {
+  passive: true
+});
+viewport.addEventListener('wheel', suppressBoardHover, {
+  passive: true
+});
+viewport.addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch') suppressBoardHover();
+}, {
+  passive: true
+});
+viewport.addEventListener('pointermove', event => {
+  if (event.pointerType !== 'mouse') return;
+  // movementX/Y can both be zero when entering an iframe. Client coordinates
+  // distinguish a deliberate move from a stationary pointer during scrolling.
+  const moved = !boardMousePoint || event.clientX !== boardMousePoint.x || event.clientY !== boardMousePoint.y;
+  boardMousePoint = {
+    x: event.clientX,
+    y: event.clientY
+  };
+  if (moved && performance.now() - boardScrollAt > 120) board.classList.remove('is-scrolling');
+}, {
+  passive: true
+});
+let lastWidth = 0;
+const overlayObserver = new ResizeObserver(() => {
+  if (trashView) return;
+  if (board.clientWidth !== lastWidth) {
+    lastWidth = board.clientWidth;
+    rebuildLayout();
+  }
+  syncOverlayMetrics();
+});
+for (const node of [viewport, $('capture-composer'), $('notice')]) overlayObserver.observe(node);
+menu.addEventListener('pointerdown', event => {
+  event.stopPropagation();
+  menuPress = true;
+});
+menu.addEventListener('click', event => {
+  if (menuFromTouch && !menuPress && event.detail !== 0) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  menuPress = false;
+}, true);
+document.addEventListener('contextmenu', event => {
+  if (event.target.closest('.card-edit-dialog')) return;
+  if (matchMedia('(pointer:coarse)').matches && event.target.closest(
+      'button,[role="button"],.ui-selection-status')) event.preventDefault();
+}, true);
+document.addEventListener('pointerdown', event => {
+  if (!menu.hidden && !menu.contains(event.target) && !event.target.closest(
+      '#more-button,.more-card,.palette-card,.detail-more')) hideMenu();
+  if (searchOpen && !event.target.closest('#search-tags-panel,.board-toolbar')) {
+    searchOpen = false;
+    renderSearchControls();
+  }
+});
+document.addEventListener('keydown', event => {
+  if (!event.defaultPrevented && !event.isComposing && active && !trashView && !modal.open && !active.view.selecting && (
+      event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    searchOpen = true;
+    hideMenu();
+    renderSearchControls();
+    $('search').focus();
+    $('search').select();
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (active?.titleEntry && menu.hidden && !modal.open) {
+      event.preventDefault();
+      active.titleEntry = null;
+      renderCapture();
+      return;
+    }
+    if (!menu.hidden) {
+      event.preventDefault();
+      hideMenu();
+      return;
+    }
+    if (modal.open) return;
+    if (searchOpen) {
+      event.preventDefault();
+      searchOpen = false;
+      renderSearchControls();
+      return;
+    }
+    if (active?.view.selecting) {
+      event.preventDefault();
+      cancelSelection();
+    }
+  }
+  if (!menu.hidden && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const items = [...menu.querySelectorAll('button')],
+      i = items.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (i + (event.key ===
+      'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
+  }
+});
+// Escape clears a selection first; a subsequent press follows the same
+// guarded save-and-close path as Close. Capture it before ProseMirror prevents
+// the browser's native dialog action, while allowing IME cancellation to work.
+function clearCardSelection(event) {
+  const field = document.activeElement;
+  if (modal.contains(field) && field.matches('textarea,input') && field.selectionStart !== null && field
+    .selectionStart !== field.selectionEnd) {
+    const head = field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd;
+    field.setSelectionRange(head, head);
+    return true;
+  }
+  const body = modalState.body,
+    view = body?.imRich?.view,
+    selection = window.getSelection();
+  const inBody = selection?.rangeCount && body.contains(selection.anchorNode) && body.contains(selection
+  .focusNode);
+  if (view && (inBody && !selection.isCollapsed || !view.state.selection.empty && (body.contains(event.target) ||
+      event.target.closest('.im-format-toolbar')))) {
+    const head = inBody && !selection.isCollapsed ? view.posAtDOM(selection.focusNode, selection.focusOffset) :
+      view.state.selection.head;
+    view.dispatch(view.state.tr.setSelection(imRichDeps.state.TextSelection.near(view.state.doc.resolve(head))));
+    view.focus();
+    return true;
+  }
+  if (selection?.rangeCount && !selection.isCollapsed && modal.contains(selection.anchorNode) && modal.contains(
+      selection.focusNode)) {
+    selection.collapse(selection.focusNode, selection.focusOffset);
+    return true;
+  }
+  return false;
+}
+modal.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented &&
+    modalState?.kind === 'edit' && !modalState.body?.imRich?.view.composing) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !clearCardSelection(event)) closeModal();
+  }
+}, true);
+modal.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeModal();
+});
+// Handle only gestures delivered inside Mosaic. The enclosing Standard Notes
+// app owns gestures that begin outside this iframe; its navigation is not ours.
+modal.addEventListener('touchstart', event => {
+  cardBackSwipe = null;
+  const d = modalState,
+    point = event.touches[0];
+  if (!isIPhone || d?.kind !== 'edit' || d.busy || d.motionClosing || event.touches.length !== 1 || !point ||
+    point.clientX > 24 || cardHasTextSelection(d) || event.target.closest('.editor-body,.editor-title,button'))
+    return;
+  cardBackSwipe = {
+    dialog: d,
+    x: point.clientX,
+    y: point.clientY,
+    dx: 0,
+    dy: 0,
+    claimed: false
+  };
+}, {
+  capture: true,
+  passive: true
+});
+modal.addEventListener('touchmove', event => {
+  const gesture = cardBackSwipe,
+    point = event.touches[0];
+  if (!gesture) return;
+  if (event.touches.length !== 1 || !point || modalState !== gesture.dialog || cardHasTextSelection(gesture
+      .dialog)) {
+    cardBackSwipe = null;
+    return;
+  }
+  gesture.dx = point.clientX - gesture.x;
+  gesture.dy = point.clientY - gesture.y;
+  if (gesture.dx < -12 || (Math.abs(gesture.dy) > 12 && Math.abs(gesture.dy) > Math.abs(gesture.dx))) {
+    cardBackSwipe = null;
+    return;
+  }
+  if (gesture.dx > 20 && Math.abs(gesture.dy) < gesture.dx * .6) gesture.claimed = true;
+  if (gesture.claimed) {
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+  }
+}, {
+  capture: true,
+  passive: false
+});
+modal.addEventListener('touchend', event => {
+  const gesture = cardBackSwipe;
+  cardBackSwipe = null;
+  if (!gesture?.claimed || modalState !== gesture.dialog) return;
+  if (event.cancelable) event.preventDefault();
+  event.stopPropagation();
+  if (gesture.dx >= Math.max(60, Math.min(120, innerWidth * .25)) && Math.abs(gesture.dy) < gesture.dx * .6)
+    closeModal();
+}, {
+  capture: true,
+  passive: false
+});
+modal.addEventListener('touchcancel', () => {
+  cardBackSwipe = null;
+}, {
+  capture: true,
+  passive: true
+});
+
+function hasDOMSelectionIn(node) {
+  const selection = window.getSelection();
+  return !!(node && selection && !selection.isCollapsed && (node.contains(selection.anchorNode) || node.contains(
+    selection.focusNode)));
+}
+
+function cardHasTextSelection(d) {
+  if (d?.kind !== 'edit') return false;
+  const field = document.activeElement;
+  return hasDOMSelectionIn(d.body) ||
+    !!(field?.matches('.editor-title') && modal.contains(field) && field.selectionStart !== field.selectionEnd) ||
+    !!(d.body?.imRich && !d.body.imRich.view.state.selection.empty);
+}
+
+function dismissCardKeyboard() {
+  if (!phoneBoard || modalState?.kind !== 'edit') return false;
+  const field = document.activeElement;
+  if (modal.contains(field) && field.matches('.editor-body,.editor-title')) {
+    field.blur();
+    return true;
+  }
+  return false;
+}
+
+function isOutsideModal(event) {
+  const box = modal.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box
+    .bottom;
+}
+modal.addEventListener('pointerdown', event => {
+  if (modalState) modalState.outsidePress = event.isPrimary && event.button === 0 && event.target === modal &&
+    isOutsideModal(event) ? {
+      pointerId: event.pointerId
+    } : null;
+  const selecting = event.pointerType === 'touch' && cardHasTextSelection(modalState) && (modalState?.scroll
+    ?.contains(event.target) || (event.target === modal && !isOutsideModal(event)));
+  if (!selecting && !event.target.closest('.editor-body,.editor-title,.im-format-toolbar,.im-format-toggle') &&
+    dismissCardKeyboard()) modalState.outsidePress = null;
+}, true);
+modal.addEventListener('pointercancel', () => {
+  if (modalState) modalState.outsidePress = null;
+}, true);
+modal.addEventListener('click', event => {
+  const d = modalState,
+    press = d?.outsidePress;
+  if (d) d.outsidePress = null;
+  // A selection can start inside the card and produce a click on its backdrop.
+  // Dismiss only when this same pointer also began outside this modal session.
+  if (press && event.detail > 0 && (event.pointerId === undefined || event.pointerId === press.pointerId) &&
+    event.target === modal && isOutsideModal(event)) closeModal();
+});
+window.addEventListener('beforeunload', event => {
+  if (active?.captureStarted != null || retainedSessions.size || unfinishedEdits.size || cardEditChanged()) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+
+function flushEditorChanges() {
+  flushCapture();
+  flushCardEdit();
+}
+window.addEventListener('blur', flushEditorChanges);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushEditorChanges();
+});
+window.addEventListener('pagehide', event => {
+  flushEditorChanges();
+  if (!event.persisted) imFlushNoteSaves();
+});
+renderAll();
+if (window.parent === window && new URLSearchParams(location.search).get('preview') === '1') demo();

@@ -14,12 +14,12 @@ function imMessagesByDay(messages){
   return days;
 }
 function ImDayDivider({label,ids,selected,select,continuation}){
-  const checked=ids.every(id=>selected.has(id));
+  const {checked,path}=imDaySelection(ids,selected);
   return x.jsx('div',{className:`day-divider${continuation?' day-break':''}`,children:
     x.jsxs('button',{type:'button',className:'day-select','aria-label':`${checked?'Unselect':'Select'} all messages from ${label}`,
       'aria-pressed':checked,title:`${checked?'Unselect':'Select'} this day`,onClick:select,children:[
         x.jsx('span',{children:label}),x.jsxs('svg',{width:16,height:16,viewBox:'0 0 20 20',fill:'none',stroke:'currentColor',strokeWidth:1.6,'aria-hidden':true,children:[
-          x.jsx('circle',{cx:10,cy:10,r:8}),checked?x.jsx('path',{d:'m6 10 3 3 5-6'}):x.jsx('path',{d:'M6 10h8M10 6v8'})]})]})});
+          x.jsx('circle',{cx:10,cy:10,r:8}),x.jsx('path',{d:path})]})]})});
 }
 
 function imUseMessageMerge({noteRef,selected,save,select,notify}){

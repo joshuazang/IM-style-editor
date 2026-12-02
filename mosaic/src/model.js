@@ -13,7 +13,9 @@ const MosaicModel = (() => {
     'extra-large':{name:'Extra large',title:22,compactTitle:21,titleLine:32,compactTitleLine:29,body:18,bodyLine:30,compactBodyLine:27,editTitle:29,compactEditTitle:27,editBody:21}
   };
   const appearance=(settings={})=>({palette:palettes.some(p=>p.id===settings.mosaicPalette)?settings.mosaicPalette:'sage',
-    fontSize:typeof settings.mosaicFontSize==='string'&&Object.hasOwn(fontSizes,settings.mosaicFontSize)?settings.mosaicFontSize:'large'});
+    fontSize:typeof settings.mosaicFontSize==='string'&&Object.hasOwn(fontSizes,settings.mosaicFontSize)?settings.mosaicFontSize:'large',
+    boardView:settings.mosaicBoardView==='date'?'date':'custom',
+    cardBackdrop:settings.mosaicCardBackdrop==='high'?'high':'low'});
   // Preset IDs are the only saved color values; unknown metadata is preserved.
   const colors=[
     {id:'default',name:'Default'},
@@ -153,23 +155,50 @@ const MosaicModel = (() => {
     orderCache.set(settings,{messages,result});return result;
   }
   function moveCard(messages,settings,id,targetId,after=false) {
-    if(id===targetId)return settings;
+    if(id===targetId||settings.mosaicBoardView==='date')return settings;
     const order=ordered(messages,settings).map(m=>m.id),from=order.indexOf(id),target=order.indexOf(targetId);
     if(from<0||target<0)return settings;
     const pinned=new Set(pins(settings));if(pinned.has(id)!==pinned.has(targetId))return settings;
     const next=order.filter(value=>value!==id);next.splice(next.indexOf(targetId)+(after?1:0),0,id);
     return next.every((value,i)=>value===order[i])?settings:{...settings,mosaicCardOrder:next};
   }
+  const dateGroups=new WeakMap();
+  function groupsByCreationDay(messages) {
+    if(dateGroups.has(messages))return dateGroups.get(messages);
+    const dated=messages.slice().reverse().map(message=>{
+      const time=Date.parse(message.createdAt);
+      return {message,time:Number.isFinite(time)?time:-Infinity};
+    });
+    dated.sort((a,b)=>b.time-a.time);
+    const days=new Map();
+    for(const {message} of dated){
+      const day=messageDayKey(message.createdAt);
+      if(!days.has(day))days.set(day,{day,timestamp:message.createdAt,messages:[]});
+      days.get(day).messages.push(message);
+    }
+    const groups=[...days.values()];
+    dateGroups.set(messages,groups);
+    return groups;
+  }
   function layout(messages, settings, width, query='', tag='', pinnedOnly=false,selecting=false,previewRatio=8,pinnedPreviewRatio=6) {
     const gap=width<600?10:16, columns=width<600?2:Math.max(2,Math.floor((width+gap)/276)), cardWidth=(width-gap*(columns-1))/columns;
-    const pinIds=new Set(pins(settings)),fontSize=appearance(settings).fontSize;
+    const pinIds=new Set(pins(settings)),{fontSize,boardView}=appearance(settings),byDate=boardView==='date';
     const allowed=new Set(filtered(messages,settings,query,tag,pinnedOnly).map(m=>m.id));
     const matching=ordered(messages,settings).filter(m=>allowed.has(m.id));
-    const groups=[['Pinned',matching.filter(m=>pinIds.has(m.id))],['Other cards',matching.filter(m=>!pinIds.has(m.id))]];
+    const pinned=matching.filter(m=>pinIds.has(m.id));
+    const unpinned=byDate?groupsByCreationDay(messages).map(group=>({
+      day:group.day,timestamp:group.timestamp,messages:group.messages.filter(m=>allowed.has(m.id)&&!pinIds.has(m.id))
+    })):[{label:'Other cards',messages:matching.filter(m=>!pinIds.has(m.id))}];
+    const groups=[{label:'Pinned',messages:pinned},...unpinned];
     const items=[],headings=[],byId=new Map(),columnItems=Array.from({length:columns},()=>[]);let base=0;
-    for(const [name,group] of groups){
+    for(const {label,day,timestamp,messages:group} of groups){
       if(!group.length)continue;
-      if(name==='Pinned'||headings.length){headings.push({label:name,y:base});base+=36;}
+      if(day){
+        headings.push({day,timestamp,ids:group.map(message=>message.id),y:base});
+        base+=36;
+      }else if(label==='Pinned'||headings.length){
+        headings.push({label,y:base});base+=36;
+      }
       const heights=Array(columns).fill(base);
       for(const message of group){
         const ratio=pinIds.has(message.id)?pinnedPreviewRatio:previewRatio;
@@ -179,7 +208,8 @@ const MosaicModel = (() => {
         items.push(item);columnItems[column].push(item);byId.set(message.id,item);
         heights[column]+=height+gap;
       }
-      base=Math.max(...heights)+12;
+      // Heights include the card gap. Keep the date divider close to its neighbors.
+      base=Math.max(...heights)+(byDate?-2:12);
     }
     return {items,headings,byId,columns:columnItems,height:base,count:matching.length};
   }

@@ -471,7 +471,7 @@ background:var(--surface)!important;backdrop-filter:none!important;-webkit-backd
  .selection-more-menu,.day-divider .day-select{background:color-mix(in srgb,var(--surface) var(--frost-tint),transparent);backdrop-filter:blur(var(--frost-blur));-webkit-backdrop-filter:blur(var(--frost-blur))}
 }
 
-/* Shared UI a31ffd84c81da5e93babc4ea070bfc438a449df40cfb7421ae3a227f96c14f04 */
+/* Shared UI 640b45519b3fb604be29a0ebb8b1d8391c64ea3ec1e1f6b8c2cd6791b5e43d4d */
 /* Local visual editing and read-only display for the selected Markdown subset. */
 .im-rich-field{display:flex;flex-direction:column;flex:1;min-width:0}
 .im-rich-main{display:flex;align-items:flex-end;gap:4px;min-width:0}

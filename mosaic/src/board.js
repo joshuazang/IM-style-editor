@@ -1,4 +1,10 @@
 /* Board rendering, filters, selection, and pinning. */
+const mountedHeadings = new Map();
+
+function canReorderBoard(s = active) {
+  return writable(s) && s.settings.mosaicBoardView !== 'date';
+}
+
 function renderTags() {
   const box = $('tag-filters');
   box.replaceChildren();
@@ -54,7 +60,8 @@ function renderAppearance() {
   const root = document.documentElement,
     {
       palette,
-      fontSize
+      fontSize,
+      cardBackdrop
     } = MosaicModel.appearance(active?.settings),
     font = MosaicModel.fontSizes[fontSize];
   const scale = typeof active?.settings.scale === 'number' && Number.isFinite(active.settings.scale) && active
@@ -63,6 +70,7 @@ function renderAppearance() {
   root.style.setProperty('--paragraph-gap', imParagraphSpacing.style(active?.settings)['--paragraph-gap']);
   if (root.dataset.mosaicPalette !== palette) root.dataset.mosaicPalette = palette;
   if (root.dataset.mosaicFontSize !== fontSize) root.dataset.mosaicFontSize = fontSize;
+  if (root.dataset.mosaicCardBackdrop !== cardBackdrop) root.dataset.mosaicCardBackdrop = cardBackdrop;
   for (const [key, value] of Object.entries(font))
     if (typeof value === 'number') {
       const name = '--type-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase()),
@@ -84,11 +92,7 @@ function rebuildLayout(inserting = false) {
   board.style.height = layout.height + 'px';
   board.replaceChildren();
   mounted.clear();
-  for (const heading of layout.headings) {
-    const node = el('div', 'section-heading', heading.label);
-    node.style.top = heading.y + 'px';
-    board.append(node);
-  }
+  mountedHeadings.clear();
   const filtered = active && (active.view.query || active.view.tag || active.view.pinned);
   $('empty').hidden = !active || !!layout.count || active.damaged || !filtered;
   if (anchor) {
@@ -105,9 +109,69 @@ function reflowBoard() {
       1, board.clientWidth), s.view.query, s.view.tag, s.view.pinned, s.view.selecting, boardPreviewRatio,
     boardPinnedRatio);
   board.style.height = layout.height + 'px';
-  for (const [i, node] of [...board.querySelectorAll('.section-heading')].entries())
-    if (layout.headings[i]) node.style.top = layout.headings[i].y + 'px';
   renderWindow();
+}
+
+function refreshDateHeading({heading, node}) {
+  const control = node.firstElementChild,
+    {checked, path} = imDaySelection(heading.ids, active.view.selected);
+  control.setAttribute('aria-pressed', String(checked));
+  control.setAttribute('aria-label', `${checked ? 'Unselect' : 'Select'} all cards from ${control.firstElementChild.textContent}`);
+  control.title = checked ? 'Unselect this day' : 'Select this day';
+  control.querySelector('path').setAttribute('d', path);
+}
+
+function selectBoardDay({day, ids}) {
+  const view = active.view,
+    wasSelecting = view.selecting;
+  view.selected = imToggleDaySelection(ids, view.selected);
+  view.selecting = view.selected.size > 0;
+  searchOpen = false;
+  rememberSelection();
+  if (view.selecting !== wasSelecting) {
+    renderAll();
+    mountedHeadings.get(day)?.node.firstElementChild.focus({preventScroll: true});
+  } else {
+    refreshSelectionCards();
+    renderSelection();
+  }
+}
+
+function renderBoardHeadings(low, high) {
+  let start = 0, end = layout.headings.length;
+  while (start < end) {
+    const middle = (start + end) >> 1;
+    if (layout.headings[middle].y + 36 < low) start = middle + 1;
+    else end = middle;
+  }
+  const visible = new Set();
+  for (let i = start; i < layout.headings.length && layout.headings[i].y <= high; i++) {
+    const heading = layout.headings[i], key = heading.day ?? heading.label;
+    visible.add(key);
+    let entry = mountedHeadings.get(key);
+    if (!entry) {
+      const node = el('div', 'section-heading' + (heading.day ? ' board-date-heading' : ''), heading.label);
+      entry = {heading, node};
+      if (heading.day) {
+        const control = button('Select this day', null, () => selectBoardDay(heading), 'board-date-select');
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.innerHTML = '<circle cx="10" cy="10" r="8"></circle><path></path>';
+        control.replaceChildren(el('span', '', messageDayLabel(heading.timestamp)), svg);
+        node.append(control);
+        refreshDateHeading(entry);
+      }
+      mountedHeadings.set(key, entry);
+      board.append(node);
+    }
+    entry.node.style.top = heading.y + 'px';
+  }
+  for (const [key, {node}] of mountedHeadings)
+    if (!visible.has(key)) {
+      node.remove();
+      mountedHeadings.delete(key);
+    }
 }
 
 function findAnchor() {
@@ -133,6 +197,7 @@ function renderWindow() {
     low = top - 550,
     high = top + viewport.clientHeight + 550,
     fontSize = MosaicModel.appearance(active?.settings).fontSize;
+  renderBoardHeadings(low, high);
   const visible = new Set(),
     measurements = [];
   for (const item of MosaicModel.visible(layout, low, high)) {
@@ -245,8 +310,7 @@ function renderWindow() {
       .max(1, board.clientWidth), s.view.query, s.view.tag, s.view.pinned, s.view.selecting, boardPreviewRatio,
       boardPinnedRatio);
     board.style.height = layout.height + 'px';
-    for (const [index, heading] of layout.headings.entries()) board.querySelectorAll('.section-heading')[index]
-      .style.top = heading.y + 'px';
+    renderBoardHeadings(low, high);
     for (const [id, node] of mounted) {
       const item = layout.byId.get(id);
       if (item) Object.assign(node.style, {
@@ -446,7 +510,7 @@ function cardNode(message, width) {
   node.addEventListener('click', activate);
   node.addEventListener('keydown', event => {
     if (event.target !== node) return;
-    if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key) && !s.view.selecting && writable(s)) {
+    if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key) && !s.view.selecting && canReorderBoard(s)) {
       event.preventDefault();
       if (event.repeat) return;
       const pinned = new Set(MosaicModel.pins(s.settings)),
@@ -536,6 +600,8 @@ function renderSelection() {
   bar.hidden = toolbar.hidden = !s?.view.selecting;
   bar.replaceChildren();
   toolbar.replaceChildren();
+  for (const entry of mountedHeadings.values())
+    if (entry.heading.day) refreshDateHeading(entry);
   if (bar.hidden) return;
   const count = s.view.selected.size,
     controls = el('div', 'ui-selection-actions');

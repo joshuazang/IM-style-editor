@@ -2,7 +2,7 @@
 
 A plain-text card board for Standard Notes, built from scratch.
 
-**[Preview](https://joshuazang.github.io/IM-style-editor/mosaic/index.html?preview=1) · [Install](https://joshuazang.github.io/IM-style-editor/mosaic.ext.json) · [Download 1.5.59](https://joshuazang.github.io/IM-style-editor/Mosaic-1.5.59.zip)**
+**[Preview](https://joshuazang.github.io/IM-style-editor/mosaic/index.html?preview=1) · [Install](https://joshuazang.github.io/IM-style-editor/mosaic.ext.json) · [Download 1.5.60](https://joshuazang.github.io/IM-style-editor/Mosaic-1.5.60.zip)**
 
 Mosaic and IM-style-editor 4.x are separate plugins sharing one note format and
 one source core. Choose either editor for the same note in Standard Notes. No
@@ -25,8 +25,12 @@ new captures still appear first. Board order does not rearrange the IM timeline.
 This is the current note's board, rather than an account-wide dashboard.
 
 - Responsive masonry with two columns on phones and only nearby previews mounted.
-- New captures animate in while neighbors move to their new positions. Drag a
-  card to arrange it within its pinned/unpinned section; a dashed placeholder
+- More → **Board view** switches between **Custom Order** and **By Date** for
+  this note. By Date groups unpinned cards by their local creation date, newest
+  first. Click a date to toggle selection for its visible group, including cards
+  below the viewport. Switch back to Custom Order to resume arranging cards.
+- New captures animate in while neighbors move to their new positions. In Custom Order, drag a
+  card to arrange it within its pinned/unpinned section. A dashed placeholder
   shows its destination. On phones, hold still then drag. Releasing a stationary
   hold opens the normal menu, and immediate swipes still scroll. Near the edges,
   the board scrolls automatically during a drag. Alt+Up/Down moves a focused card.
@@ -77,6 +81,8 @@ This is the current note's board, rather than an account-wide dashboard.
   appear above that toolbar; board previews omit timestamps.
 - A vector palette inside an opened card offers preset background colors, including
   Iris blue with dark text. Default removes the optional color field.
+- More → **Card View dimming** offers **Low**, the original backdrop, and
+  **High**, a darker neutral backdrop behind open cards in this note.
 - More → **Color palette** offers Sage (the original soft green), Paper (white
   and charcoal), and Sand (warm cream). These affect the board and default cards;
   explicit card colors are retained. All palettes stay light regardless of the OS setting.

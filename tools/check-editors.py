@@ -60,6 +60,7 @@ BROWSER_SUITES = (
     'card-editor-menu-smoke.py',
     'mosaic-touch-overlay-smoke.py',
     'mosaic-appearance-smoke.py',
+    'mosaic-board-views.py',
     'editor-ux-smoke.py',
     'im-touch-scroll-smoke.py',
     'im-momentum.py',

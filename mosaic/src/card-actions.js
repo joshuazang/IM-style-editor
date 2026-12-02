@@ -380,7 +380,7 @@ function aboutDialog() {
     'New-card drafts and open-card edits autosave after a 0.7-second typing pause, with checkpoints every 6 seconds of continuous typing. Enter adds a line. Close and leaving the editor submit pending edits immediately. Failed saves remain here for retry; different saved versions require review.'
     ));
   d.root.append(el('p', 'about-copy',
-    'Drag Board cards to arrange them. On a phone, hold still, then drag; release without moving to open the menu. With a card focused, Alt+Up/Down also changes its position. Pinned cards stay in their section. The arrangement affects Mosaic only and saves once on drop. Reset card order restores newest-first order.'
+    'In Custom Order, drag cards to arrange them. On a phone, hold still, then drag; release without moving to open the menu. With a card focused, Alt+Up/Down also changes its position. Reset card order restores newest-first order. In By Date, click a date to select its cards. Pinned cards stay in their section in both views.'
     ));
   const p = el('p', 'about-copy'),
     a = el('a', '', 'Source, installation & privacy details');

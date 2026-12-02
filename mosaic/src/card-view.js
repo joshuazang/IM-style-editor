@@ -35,6 +35,7 @@ function openModal(kind, title) {
   const root = $('modal-content');
   root.replaceChildren();
   modal.classList.toggle('card-edit-dialog', kind === 'edit');
+  modal.classList.toggle('card-read-dialog', kind === 'read');
   const heading = el('div', 'dialog-heading'),
     h = el('h2', '', title);
   h.id = 'dialog-title';

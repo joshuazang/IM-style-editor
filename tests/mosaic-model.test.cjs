@@ -58,8 +58,8 @@ for(const width of [280,350,700,1300]){
 }
 assert.equal(m.color({cardColor:'iris'}).background,'#919bf5');
 assert.equal(m.color({cardColor:'iris'}).ink,'#202124');
-assert.deepEqual(plain(m.appearance({})),{palette:'sage',fontSize:'large'});
-assert.deepEqual(plain(m.appearance({mosaicPalette:'paper',mosaicFontSize:'medium'})),{palette:'paper',fontSize:'medium'});
+assert.deepEqual(plain(m.appearance({})),{palette:'sage',fontSize:'large',boardView:'custom',cardBackdrop:'low'});
+assert.deepEqual(plain(m.appearance({mosaicPalette:'paper',mosaicFontSize:'medium',mosaicBoardView:'date',mosaicCardBackdrop:'high'})),{palette:'paper',fontSize:'medium',boardView:'date',cardBackdrop:'high'});
 for(const invalid of ['url(https://example.invalid)',null,{},[],{toString:'invalid'},'__proto__'])assert.equal(m.appearance({mosaicPalette:invalid,mosaicFontSize:invalid}).fontSize,'large');
 const sizedMessage={id:f.newId(),text:'A longer title to wrap\n'+ 'Readable text. '.repeat(15),reactions:['📓']};
 m.measure(sizedMessage,170,false,false,111,'medium');

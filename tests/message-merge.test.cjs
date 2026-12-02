@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto');
 const context=vm.createContext({crypto,btoa});
-for(const file of ['shared/core/note-format','shared/core/message-transfer','shared/core/reply-record','next/src/reply-ui','next/src/note-presentation','next/src/message-merge'])vm.runInContext(fs.readFileSync(file+'.js','utf8'),context);
+for(const file of ['shared/core/note-format','shared/core/message-transfer','shared/core/reply-record','shared/ui/search-filters','next/src/reply-ui','next/src/message-merge'])vm.runInContext(fs.readFileSync(file+'.js','utf8'),context);
 const {imFormat:f,imMergeSelected:merge,imReplyTarget:target,imMessagesByDay:days}=vm.runInContext('({imFormat,imMergeSelected,imReplyTarget,imMessagesByDay})',context);
 const plain=value=>JSON.parse(JSON.stringify(value));
 const messages=[' A\n\n🙂 ','untouched','B\n@@IM:BUBBLE\n','C'].map((text,i)=>({id:f.newId(),text,reactions:i%2?['📓']:['⭐'],createdAt:new Date(2026,10,i+1,12).toISOString(),copied:true,exported:true}));

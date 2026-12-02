@@ -63,15 +63,15 @@ const boardMotion = new MosaicBoardMotion(board, viewport);
 const boardDrag = new MosaicBoardDrag({
   board,
   viewport,
-  canStart: () => writable() && !active.view.selecting && !modal.open && menu.hidden,
-  canContinue: () => !!dragPreview && dragPreview.session === active && writable() && !active.view.selecting &&
+  canStart: () => canReorderBoard() && !active.view.selecting && !modal.open && menu.hidden,
+  canContinue: () => !!dragPreview && dragPreview.session === active && canReorderBoard() && !active.view.selecting &&
     !modal.open && menu.hidden,
   onClearCapture: () => {
     outsideCapture = null;
     window.getSelection()?.removeAllRanges();
   },
   onStart: id => {
-    if (!writable()) return false;
+    if (!canReorderBoard()) return false;
     dragPreview = {
       session: active,
       id,
@@ -125,7 +125,7 @@ const boardDrag = new MosaicBoardDrag({
   onDrop: () => {
     const preview = dragPreview;
     dragPreview = null;
-    if (preview?.session !== active || !writable()) return;
+    if (preview?.session !== active || !canReorderBoard()) return;
     const current = MosaicModel.ordered(active.messages, active.settings),
       next = MosaicModel.ordered(active.messages, preview.settings);
     // Keep the preview's measured geometry on drop instead of rebuilding it
@@ -448,7 +448,7 @@ let outsideCapture = null;
 
 function outsideCaptureTarget(target) {
   return !target.closest(
-    '#capture-composer,dialog,#notice,#menu,.im-format-toolbar,.card-tag,#search-button,#change-filter,#search-tags-panel'
+    '#capture-composer,dialog,#notice,#menu,.im-format-toolbar,.card-tag,.board-date-select,#more-button,#search-button,#change-filter,#search-tags-panel'
     );
 }
 

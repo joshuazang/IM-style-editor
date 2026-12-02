@@ -34,26 +34,6 @@ function readEditorSettings(note) {
   return result
 }
 
-function messageDayKey(timestamp) {
-  const date = timestamp ? new Date(timestamp) : null;
-  return !date || Number.isNaN(date.valueOf()) ? "earlier" :
-    `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
-}
-
-function messageDayLabel(timestamp) {
-  if (!timestamp || Number.isNaN(new Date(timestamp).valueOf())) return "Earlier";
-  const date = new Date(timestamp);
-  const today = new Date;
-  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).valueOf();
-  const messageDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).valueOf();
-  return messageDayStart === todayStart ? "Today" : messageDayStart === todayStart - 864e5 ? "Yesterday" : new Intl
-    .DateTimeFormat(void 0, {
-      month: "short",
-      day: "numeric",
-      year: date.getFullYear() === today.getFullYear() ? void 0 : "numeric"
-    }).format(date)
-}
-
 function messageTimeLabel(timestamp) {
   return !timestamp || Number.isNaN(new Date(timestamp).valueOf()) ? "" : new Intl.DateTimeFormat(void 0, {
     hour: "numeric",

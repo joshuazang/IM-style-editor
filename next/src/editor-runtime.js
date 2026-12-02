@@ -632,12 +632,7 @@ function ImEditor() {
     if (!selectedIds.size) imCaptureSelectionHeight(composerRef.current);
     inputRef.current?.blur();
     const ids = days.get(day) || [];
-    rememberSelection(previous => {
-      const next = new Set(previous);
-      const all = ids.every(id => next.has(id));
-      for (const id of ids) all ? next.delete(id) : next.add(id);
-      return next
-    });
+    rememberSelection(previous => imToggleDaySelection(ids, previous));
   };
   const selectedPinNote = noteRef.current;
   const batchPinSelected = () => {
