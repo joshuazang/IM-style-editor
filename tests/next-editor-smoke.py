@@ -26,6 +26,7 @@ html=Path('next/index.html').read_text()
 bundle='next/'+re.search(r'src="\./([^"?]+\.js)',html)[1]
 script=Path(bundle).read_text().replace('function parseDocument(text) {','function parseDocument(text) {window.__fullParses=(window.__fullParses||0)+1;')
 script=script.replace('if (!bubbleText.has(original)) {','if (!bubbleText.has(original)) {window.__bubbleEncodes=(window.__bubbleEncodes||0)+1;')
+script=script.replace('function messageDayKey(timestamp){','function messageDayKey(timestamp){window.__dateReads=(window.__dateReads||0)+1;')
 assert json.loads(Path('im-style-editor.ext.json').read_text())['identifier']!=json.loads(Path('im-style-editor-next.ext.json').read_text())['identifier']
 
 with sync_playwright() as p:
@@ -92,6 +93,21 @@ with sync_playwright() as p:
     page.wait_for_timeout(400)
     assert e.locator('.message-wrap').count()<100
     rows=e.locator('.message-wrap').count();dom=e.locator('*').count()
+    correction = e.locator('[data-virtual-message]').last.evaluate('''async row=>{
+      const scroller=row.closest('[role="log"]'), before=scroller.imVirtual;
+      const reads=window.__dateReads||0;
+      const style=row.style.minHeight;
+      try {
+        row.style.minHeight=`${row.getBoundingClientRect().height+32}px`;
+        const deadline=performance.now()+800;
+        while(scroller.imVirtual===before&&performance.now()<deadline)await new Promise(requestAnimationFrame);
+        return {applied:scroller.imVirtual!==before,calls:(window.__dateReads||0)-reads};
+      } finally {
+        row.style.minHeight=style;
+      }
+    }''')
+    assert correction['applied'] and correction['calls'] < 500, correction
+    print(f"PASS: IM height correction reuses 5,000 estimates ({correction['calls']} date computations).",flush=True)
     # Prime the single cached bubble serialization, then measure repeated draft-only changes.
     fill_field(field,'Prime draft cache');page.wait_for_function('notes.large.content.text.includes("Prime draft cache")')
     samples=[]

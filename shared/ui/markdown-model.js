@@ -229,12 +229,16 @@ const imMarkdown=(()=>{
     if(!stop||!end)return {doc,complete:true};
     const prefix=doc.cut(0,end);prefix.check();return {doc:prefix,complete:false};
   }
-  function preview(text,lines,limit=3584){
-    const clipped=clip(parse(text),lines,limit);return {text:clipped.complete?text:serialize(clipped.doc),complete:clipped.complete};
+  function preview(text,lines,limit=3584,doc=parse(text)){
+    const clipped=clip(doc,lines,limit);
+    return {...clipped,text:clipped.complete?text:serialize(clipped.doc)};
   }
   function message(record){
     const old=records.get(record);if(old?.source===record.text)return old;
-    const doc=parse(record.text),result={source:record.text,doc,text:doc.textBetween(0,doc.content.size,'\n','\n')};records.set(record,result);return result;
+    const doc=parse(record.text);
+    let plainText;
+    const result={source:record.text,doc,get text(){return plainText??=doc.textBetween(0,doc.content.size,'\n','\n');}};
+    records.set(record,result);return result;
   }
   function snippet(record){
     const entry=message(record);

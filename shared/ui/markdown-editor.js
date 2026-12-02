@@ -1,6 +1,6 @@
 /* A local ProseMirror field with a small imperative bridge for both interfaces. */
 const imRichField=(()=>{
-  const {schema}=imMarkdown,{EditorView,Decoration,DecorationSet}=imRichDeps.view,{EditorState,TextSelection}=imRichDeps.state;
+  const {schema}=imMarkdown,{EditorView,Decoration,DecorationSet}=imRichDeps.view,{EditorState,Selection,TextSelection}=imRichDeps.state;
   const C=imRichDeps.commands,K=imMarkdownCommands;let live=0;
   function plainDoc(text){const content=[];text.split(/\r\n?|\n/).forEach((part,i)=>{if(i)content.push(schema.nodes.hard_break.create());if(part)content.push(schema.text(part));});return schema.nodes.doc.create(null,schema.nodes.paragraph.create(null,content));}
   function composerWrapping(){
@@ -93,12 +93,12 @@ const imRichField=(()=>{
     const execute=command=>command(view.state,view.dispatch,view);
     function refresh(){
       dom.dataset.empty=String(view.state.doc.childCount===1&&view.state.doc.firstChild.type===schema.nodes.paragraph&&!view.state.doc.firstChild.content.size);
-      const state=view.state,headingLevel=K.headingLevel(state),inTable=!!imMarkdownTables.current(state),hasTable=imMarkdownTables.intersects(state);
+      const state=view.state,headingLevel=K.headingLevel(state),listKind=K.listKind(state),inTable=!!imMarkdownTables.current(state),hasTable=imMarkdownTables.intersects(state);
       for(const [key,button] of controls){
         let active=false;
         if(key==='strong'||key==='em'||key==='strike'||key==='spoiler')active=K.markActive(state,key);
         else if(key==='quote')active=K.quoteActive(state);
-        else if(['bullet','ordered','checklist'].includes(key))active=K.listKind(state)===key;
+        else if(['bullet','ordered','checklist'].includes(key))active=listKind===key;
         else if(key==='normal')active=K.paragraphActive(state);
         button.setAttribute('aria-pressed',String(active));button.disabled=disabled||readOnly||(hasTable&&['quote','bullet','ordered','checklist'].includes(key));
       }
@@ -191,9 +191,10 @@ const imRichField=(()=>{
       return R.inputRules({rules});
     }
     const baseKeys=Object.fromEntries(Object.entries(C.baseKeymap).filter(([key])=>!key.includes('Enter')));
-    function newState(value){return EditorState.create({schema,doc:plain?plainDoc(value):imMarkdown.parse(value),plugins:[history.history({depth:100}),...(!plain?[typingRules()]:[]),imRichDeps.keymap.keymap(shortcuts),imRichDeps.keymap.keymap(baseKeys),...(!plain?[imRichDeps.tables.tableEditing(),imMarkdownTables.plugin()]:[])]});}
+    const parseValue=value=>plain?plainDoc(value):imMarkdown.parse(value);
+    function newState(doc,selection){return EditorState.create({schema,doc,selection,plugins:[history.history({depth:100}),...(!plain?[typingRules()]:[]),imRichDeps.keymap.keymap(shortcuts),imRichDeps.keymap.keymap(baseKeys),...(!plain?[imRichDeps.tables.tableEditing(),imMarkdownTables.plugin()]:[])]});}
     function attrs(){return {id:config.id||'',class:(config.className||'')+' im-rich-input',role:'textbox','aria-label':config.label||'Text','aria-multiline':'true','aria-readonly':String(readOnly),'aria-disabled':String(disabled),tabindex:disabled?'-1':'0',...imWritingTextAttributes,enterkeyhint:config.capture?'send':'enter','data-placeholder':config.placeholder||''};}
-    view=new EditorView({mount:dom},{state:newState(source),attributes:attrs,editable:()=>!disabled&&!readOnly,
+    view=new EditorView({mount:dom},{state:newState(options.doc??parseValue(source)),attributes:attrs,editable:()=>!disabled&&!readOnly,
       decorations:options.capture?composerWrapping():undefined,
       preferSelectionExtent:()=>preferSelectionExtent,
       dispatchTransaction:transaction=>{
@@ -275,8 +276,19 @@ const imRichField=(()=>{
     const nativeFocus=dom.focus.bind(dom);dom.focus=opts=>{nativeFocus(opts);if(!focusRunning){focusRunning=true;try{view.focus();}finally{focusRunning=false;}}};
     function setValue(value,reset=false){
       value=String(value??'').replace(/\r\n?/g,'\n');if(!reset&&value===source)return;
-      source=value;const parsed=plain?plainDoc(value):imMarkdown.parse(value);
-      if(reset||!parsed.eq(view.state.doc)){view.updateState(newState(value));restoreSpoilers();}refresh();
+      source=value;const parsed=parseValue(value);
+      if(reset||!parsed.eq(view.state.doc)){view.updateState(newState(parsed));restoreSpoilers();}refresh();
+    }
+    function completePreview(doc,value,atEnd){
+      const selection=atEnd?TextSelection.atEnd(doc):Selection.fromJSON(doc,view.state.selection.toJSON());
+      source=value.replace(/\r\n?/g,'\n');
+      readOnly=false;
+      // Retained prefix checkboxes become editable. Newly mounted ones already
+      // see the new mode. Install the final document and caret in one update.
+      for(const checkbox of dom.querySelectorAll('.im-md-check'))checkbox.disabled=disabled;
+      view.setProps({state:newState(doc,selection),attributes:attrs});
+      restoreSpoilers();
+      refresh();
     }
     const start=()=>TextSelection.atStart(view.state.doc).from,end=()=>TextSelection.atEnd(view.state.doc).to;
     const offset=pos=>pos===end()?value().length:pos===start()?0:Math.max(0,pos-1);
@@ -320,7 +332,7 @@ const imRichField=(()=>{
     if(options.sendButton){send=action('Send','↑',()=>config.onSubmit?.());send.classList.add('im-rich-send');main.append(send);}
     wrapper.append(main);if(formatting)wrapper.append(toolbar);floating=imSelectionFormatting({dom,toolbar,toggle,view,manual:formatting,canFormat:()=>!plain&&!disabled&&!readOnly&&!ime&&!view.composing});refresh();
     restoreSpoilers();
-    const controller={dom,wrapper,toggle,toolbar,view,
+    const controller={dom,wrapper,toggle,toolbar,view,completePreview,
       setContext:(key,value,plainMode=false)=>{const reset=key!==context||plain!==plainMode;if(reset){enterKeyActive=false;enterKeyHandled=false;floating?.reset();}context=key;plain=plainMode;setValue(value,reset);},
       configure:next=>{const before=JSON.stringify(attrs());config={...config,...next};if(next.disabled!==undefined)disabled=!!next.disabled;if(next.readOnly!==undefined)readOnly=!!next.readOnly;if(JSON.stringify(attrs())!==before)editableChanged();else refresh();},
       insertText:text=>{view.dispatch(view.state.tr.insertText(text).scrollIntoView());view.focus();},

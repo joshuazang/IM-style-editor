@@ -342,10 +342,10 @@ function finishCard(d) {
   };
 }
 
-function cardBodyStart(text, settings) {
+function cardBodyStart(text, settings, doc) {
   const font = MosaicModel.fontSizes[MosaicModel.appearance(settings).fontSize];
   const firstLines = Math.ceil(innerHeight / (font.editBody * 1.75)) + 4;
-  return imMarkdown.preview(text, firstLines);
+  return imMarkdown.preview(text, firstLines, undefined, doc);
 }
 
 function editorDialog(id = null) {
@@ -421,12 +421,14 @@ function editorDialog(id = null) {
   const titlePreview = el('h3', 'detail-title', currentTitle);
   titlePreview.hidden = !currentTitle || d.titleUnlocked;
   const spoilerReveals = cardSpoilerReveals(id, initialText),
-    startBody = cardBodyStart(initialText, s.settings),
+    fullBody = initialText === message.text ? imMarkdown.message(message).doc : imMarkdown.parse(initialText),
+    startBody = cardBodyStart(initialText, s.settings, fullBody),
     bodyEditor = imRichField.create({
       className: 'editor-body',
       label: 'Card body',
       placeholder: 'Text',
       value: startBody.text,
+      doc: startBody.doc,
       spoilerReveals,
       readOnly: !startBody.complete,
       focusOnCheck: !touchCardDevice,
@@ -458,19 +460,15 @@ function editorDialog(id = null) {
     cancelAnimationFrame(d.bodyFrame);
     d.bodyFrame = 0;
     const top = scroller.scrollTop,
-      start = body.selectionStart,
-      end = body.selectionEnd,
-      direction = body.selectionDirection;
+      {doc, selection} = bodyEditor.view.state;
     // An opening caret at the preview's end means the end of the full body.
-    const append = d.pendingEndCaret && start === end && end === body.value.length;
+    const append = d.pendingEndCaret && selection.empty &&
+      selection.head === imRichDeps.state.TextSelection.atEnd(doc).head;
     d.pendingEndCaret = false;
-    body.value = d.currentText;
-    body.readOnly = false;
+    bodyEditor.completePreview(fullBody, initialText, append);
     body.removeAttribute('aria-busy');
     d.bodyReady = true;
     d.deferBodyUntilMotion = false;
-    if (!d.fullscreen || document.activeElement === body) body.setSelectionRange(append ? body.value.length : start,
-      append ? body.value.length : end, direction);
     scroller.scrollTop = top;
   };
   const prepareForInput = event => {

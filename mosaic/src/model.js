@@ -62,10 +62,19 @@ const MosaicModel = (() => {
   const isImported = imFormat.isImported;
   function prepare(message,previous){
     if(prepared.has(message))return prepared.get(message);
-    const sameText=previous?.message.text===message.text&&imFormat.title(previous.message)===imFormat.title(message);
-    const readable=()=>typeof imMarkdown==='undefined'?message.text:imMarkdown.message(message).text;
-    const value={message,search:sameText?previous.search:(imFormat.title(message)?imFormat.title(message)+'\n'+readable():readable()).toLocaleLowerCase(),parts:sameText?previous.parts:{title:imFormat.title(message),body:message.text},tags:previous?.message.reactions===message.reactions?previous.tags:new Set(message.reactions)};
+    const title=imFormat.title(message),sameText=previous?.message.text===message.text&&previous.parts.title===title;
+    const value={message,search:sameText?previous.search:undefined,
+      parts:sameText?previous.parts:{title,body:message.text},
+      tags:previous?.message.reactions===message.reactions?previous.tags:new Set(message.reactions)};
     prepared.set(message,value);return value;
+  }
+  function searchText(entry){
+    if(entry.search===undefined){
+      const {title,body}=entry.parts;
+      const text=typeof imMarkdown==='undefined'?body:imMarkdown.message(entry.message).text;
+      entry.search=(title?title+'\n'+text:text).toLocaleLowerCase();
+    }
+    return entry.search;
   }
   function index(messages){
     if(indexes.has(messages))return indexes.get(messages);
@@ -81,9 +90,9 @@ const MosaicModel = (() => {
   const label = message => {const {title,body}=preview(message);return title||(typeof imMarkdown==='undefined'?body:imMarkdown.snippet(message)).slice(0,70).replace(/\s+/g,' ').trim()||'Empty card';};
   const boardTagLimit=10;
   const matches = (message, query, tag, pinned, pinIds) =>
-    (!query || prepare(message).search.includes(query.toLocaleLowerCase())) &&
     (!tag || (tag==='__untagged__' ? prepare(message).tags.size===0 : prepare(message).tags.has(tag))) &&
-    (!pinned || pinIds.has(message.id));
+    (!pinned || pinIds.has(message.id)) &&
+    (!query || searchText(prepare(message)).includes(query.toLocaleLowerCase()));
   function tags(messages, settings) {
     return imEmojiOrder(messages,settings,index(messages).tags);
   }
@@ -91,7 +100,8 @@ const MosaicModel = (() => {
     const data=index(messages),pinIds=pins(settings),normalized=query.toLocaleLowerCase(),last=data.lastQuery;
     if(last&&last.query===normalized&&last.tag===tag&&last.pinnedOnly===pinnedOnly&&(!pinnedOnly||last.pinIds===pinIds))return last.result;
     const pinned=new Set(pinIds),result=[];
-    for(const entry of data.byId.values())if((!normalized||entry.search.includes(normalized))&&(!tag||(tag==='__untagged__'?!entry.tags.size:entry.tags.has(tag)))&&(!pinnedOnly||pinned.has(entry.message.id)))result.push(entry.message);
+    for(const entry of data.byId.values())if((!tag||(tag==='__untagged__'?!entry.tags.size:entry.tags.has(tag)))&&
+      (!pinnedOnly||pinned.has(entry.message.id))&&(!normalized||searchText(entry).includes(normalized)))result.push(entry.message);
     data.lastQuery={query:normalized,tag,pinnedOnly,pinIds,result};return result;
   }
   const clearStatuses=imClearStatuses;

@@ -37,7 +37,7 @@ console.log('PASS: 300ms visual delay, immediate fast-save silence, brief acknow
 
 const big=Array.from({length:10000},(_,i)=>({id:f.newId(),text:`Title ${i}\nFind ${i%17} ${'body '.repeat(i%20)}`,reactions:i%3?[]:['A',...(i%2?['A','B']:[])]}));
 const grid=m.layout(big,{pinnedMessageIds:[big[2].id,big[9999].id]},1100);
-assert.equal(stats.bodyPreparations,10000);
+assert.equal(stats.bodyPreparations,0,'Opening the board leaves off-screen search text unprepared');
 for(const [low,high] of [[0,900],[900,1900],[40000,41000],[grid.height-1000,grid.height],[grid.height+1,grid.height+900]]){
  const expected=grid.items.filter(item=>item.y+item.height>=low&&item.y<=high).map(item=>item.message.id);
  assert.deepEqual(plain(m.visible(grid,low,high).map(item=>item.message.id)),plain(expected));
@@ -46,6 +46,8 @@ let reads=0;const fast={columns:grid.columns.map(column=>new Proxy(column,{get(t
 assert.ok(m.visible(fast,40000,41000).length<100);assert.ok(reads<200,reads);
 const indexed=m.index(big);assert.equal(indexed.counts.get('A'),3334);assert.equal(indexed.counts.get('B'),1667);assert.equal(indexed.untagged,6666);
 const pinSettings={pinnedMessageIds:[big[2].id]};
+assert.equal(m.layout(big,pinSettings,390,'find','',true).count,1);
+assert.equal(stats.bodyPreparations,1,'Searching pinned cards prepares only matching candidates');
 for(const query of ['','TITLE 9','find 3','absent'])for(const tag of ['','A','__untagged__'])for(const pinned of [false,true]){
  const expected=big.filter(v=>(!query||v.text.toLocaleLowerCase().includes(query.toLocaleLowerCase()))&&(!tag||(tag==='__untagged__'?!v.reactions.length:v.reactions.includes(tag)))&&(!pinned||pinSettings.pinnedMessageIds.includes(v.id)));
  const actual=m.layout(big,pinSettings,390,query,tag,pinned);assert.equal(actual.count,expected.length);
@@ -57,6 +59,9 @@ const deleted=changed.filter(v=>v.id!==changed[3].id);assert.equal(m.layout(dele
 assert.equal(m.index(deleted).counts.get('C'),undefined);
 assert.equal(stats.bodyPreparations,10000,'Unchanged bodies are not lowercased again');
 const statusOnly=deleted.map(v=>({...v,copied:true}));m.layout(statusOnly,{},390);assert.equal(stats.bodyPreparations,10000,'Status-only clones reuse prepared body text');
-const newText=statusOnly.map((v,i)=>i===4?{...v,text:'Changed title\nChanged body'}:v);m.layout(newText,{},390);assert.equal(stats.bodyPreparations,10001,'Only the changed body is prepared');
+const newText=statusOnly.map((v,i)=>i===4?{...v,text:'Changed title\nChanged body'}:v);
+m.layout(newText,{},390);assert.equal(stats.bodyPreparations,10000);
+assert.equal(m.layout(newText,{},390,'changed body').count,1);
+assert.equal(stats.bodyPreparations,10001,'Only the changed body is prepared when needed');
 const sizes=m.layout(big,{mosaicFontSize:'extra-large'},320);assert.notEqual(sizes.items[0].height,grid.items[0].height);
 console.log(`PASS: 10,000-card indexed ranges match full scans (${reads} column reads); search/tag counts invalidate on edit, retag, pin, delete, resize and font changes`);

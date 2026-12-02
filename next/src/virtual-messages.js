@@ -16,19 +16,27 @@ function ImVirtualMessages({messages,scroller,render,revision,scale=1,paragraphS
   renderRef.current=render;
   const [view,setView]=dt.useState({top:0,height:800,width:390}),[measured,setMeasured]=dt.useState(0);
   const layout=`${view.width}:${scale}:${paragraphSpacing}`;
-  const model=dt.useMemo(()=>{
-    const offsets=[0],indices=new Map();
+  // Measurement corrections change offsets, while the text estimates and
+  // message indices depend only on the records and the available width.
+  const estimates=dt.useMemo(()=>{
+    const heights=[],indices=new Map();
     const chars=Math.max(12,Math.floor((view.width*.82-32)/(8.5*scale)));
+    let previousDay;
     messages.forEach((message,index)=>{
       indices.set(message.id,index);
+      const day=messageDayKey(message.createdAt);
+      const lines=message.text.split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/chars)),0);
+      heights.push(Math.max(44,lines*23*scale+28+(message.reactions.length?18:0)+(message.replyTo?55:0)+
+        (imFormat.isImported(message)?18:0)+(day!==previousDay?(index?66:49):0)));
+      previousDay=day;
+    });
+    return {heights,indices};
+  },[messages,view.width,scale]);
+  const model=dt.useMemo(()=>{
+    const offsets=[0],{heights,indices}=estimates;
+    messages.forEach((message,index)=>{
       const saved=measurements.current.get(message.id),previous=messages[index-1];
-      let height;
-      if(saved?.message===message && saved.previous===previous && saved.layout===layout)height=saved.height;
-      else {
-        const lines=message.text.split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/chars)),0);
-        const day=!previous||messageDayKey(previous.createdAt)!==messageDayKey(message.createdAt);
-        height=Math.max(44,lines*23*scale+28+(message.reactions.length?18:0)+(message.replyTo?55:0)+(imFormat.isImported(message)?18:0)+(day?(previous?66:49):0));
-      }
+      const height=saved?.message===message && saved.previous===previous && saved.layout===layout?saved.height:heights[index];
       offsets.push(offsets[index]+height);
     });
     if(modelRef.current?.messages!==messages)for(const [id,saved] of measurements.current){
@@ -36,7 +44,7 @@ function ImVirtualMessages({messages,scroller,render,revision,scale=1,paragraphS
       if(index===undefined||saved.message!==messages[index]||saved.previous!==messages[index-1])measurements.current.delete(id);
     }
     return {messages,offsets,indices,layout};
-  },[messages,layout,measured]);
+  },[messages,layout,measured,estimates]);
   const previousModel=modelRef.current,node=scroller.current;
   if(previousModel && previousModel!==model && node && !anchor.current){
     const appended=messages.length>previousModel.messages.length&&previousModel.messages.every((message,index)=>message.id===messages[index].id);
