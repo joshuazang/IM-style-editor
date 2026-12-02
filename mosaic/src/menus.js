@@ -198,6 +198,7 @@ function mainMenu(event) {
     ['Paragraph spacing', 'textSize', () => appearanceDialog('paragraphSpacing')],
     ['Board view', 'mosaic', () => appearanceDialog('boardView')],
     ['Card View dimming', 'palette', () => appearanceDialog('cardBackdrop')],
+    ...(isIPad ? [['iPad Card View', 'mosaic', () => appearanceDialog('iPadCardView')]] : []),
     ['Arrange tags', 'tag', () => arrangeTagsDialog()], null,
     ...(s.settings.mosaicBoardView !== 'date' && Array.isArray(s.settings.mosaicCardOrder) ? [
       ['Reset card order', 'mosaic', () => {
@@ -394,6 +395,14 @@ const appearanceOptions = {
     items: [
       {id: 'low', name: 'Low', description: 'The original, lighter backdrop.'},
       {id: 'high', name: 'High', description: 'A darker backdrop behind the open card.'}
+    ]
+  },
+  iPadCardView: {
+    key: 'mosaicIPadCardView', title: 'iPad Card View', defaultId: 'automatic',
+    items: [
+      {id: 'automatic', name: 'Automatic', description: 'Use full-screen cards until you use a keyboard command.'},
+      {id: 'fullscreen', name: 'Full Screen', description: 'Open cards edge to edge for touch editing.'},
+      {id: 'windowed', name: 'Windowed', description: 'Open cards in a window for an external keyboard.'}
     ]
   }
 };

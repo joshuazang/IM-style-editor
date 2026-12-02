@@ -26,6 +26,7 @@ BROWSER_SUITES = (
     'mosaic-enter-latency.py',
     'mosaic-double-enter-latency.py',
     'mosaic-phone-keyboard.py',
+    'mosaic-ipad-card-view.py',
     'mosaic-checklist-focus-back.py',
     'checklist-touch-focus.py',
     'mosaic-phone-text-selection.py',

@@ -36,12 +36,19 @@ function openModal(kind, title) {
   root.replaceChildren();
   modal.classList.toggle('card-edit-dialog', kind === 'edit');
   modal.classList.toggle('card-read-dialog', kind === 'read');
+  const iPadLayout = MosaicModel.appearance(active?.settings).iPadCardView;
+  const fullscreen = (isIPhone && kind === 'edit') ||
+    (isIPad && (kind === 'edit' || kind === 'read') &&
+      (iPadLayout === 'fullscreen' || (iPadLayout === 'automatic' && !iPadKeyboardUsed)));
+  modal.classList.toggle('card-fullscreen', fullscreen);
   const heading = el('div', 'dialog-heading'),
     h = el('h2', '', title);
   h.id = 'dialog-title';
   const state = {
     kind,
     uuid: active?.note.uuid,
+    fullscreen,
+    iPadLayout,
     root,
     error: null,
     busy: false
@@ -170,7 +177,7 @@ function renderEditorTags(d) {
 
 function positionEditorTags(d) {
   if (modalState !== d || !d.tagBadges) return;
-  const extra = isIPhone || d.tagBadges.hidden ? 0 : Math.max(0, Math.ceil(d.tagBadges.offsetHeight) - 13),
+  const extra = d.fullscreen || d.tagBadges.hidden ? 0 : Math.max(0, Math.ceil(d.tagBadges.offsetHeight) - 13),
     value = extra + 'px';
   if (modal.style.getPropertyValue('--tag-overhang') !== value) modal.style.setProperty('--tag-overhang', value);
 }
@@ -279,7 +286,7 @@ function animateCard(d, closing = false) {
     full = {
       transform: 'translate(0,0) scale(1,1)'
     };
-  if (isIPhone) {
+  if (d.fullscreen) {
     small.borderRadius = '16px';
     full.borderRadius = '0px';
   }
@@ -422,7 +429,7 @@ function editorDialog(id = null) {
       value: startBody.text,
       spoilerReveals,
       readOnly: !startBody.complete,
-      focusOnCheck: !phoneBoard,
+      focusOnCheck: !touchCardDevice,
       preferLineBreakSelectionExtent: true
     }),
     body = bodyEditor.dom;
@@ -462,7 +469,7 @@ function editorDialog(id = null) {
     body.removeAttribute('aria-busy');
     d.bodyReady = true;
     d.deferBodyUntilMotion = false;
-    if (!isIPhone || document.activeElement === body) body.setSelectionRange(append ? body.value.length : start,
+    if (!d.fullscreen || document.activeElement === body) body.setSelectionRange(append ? body.value.length : start,
       append ? body.value.length : end, direction);
     scroller.scrollTop = top;
   };
@@ -517,7 +524,7 @@ function editorDialog(id = null) {
   footer.append(bodyEditor.toggle, pin, palette, more, close);
   d.footer = footer;
   d.bottom = el('div', 'card-detail-bottom');
-  if (isIPhone) d.bottom.append(d.tagBadges);
+  if (d.fullscreen) d.bottom.append(d.tagBadges);
   d.bottom.append(bodyEditor.toolbar, footer);
   d.root.append(d.bottom);
   d.updateScroll = () => {
@@ -527,7 +534,7 @@ function editorDialog(id = null) {
   scroller.addEventListener('scroll', d.updateScroll, {
     passive: true
   });
-  if (phoneBoard) {
+  if (touchCardDevice) {
     let touch = null;
     scroller.addEventListener('touchstart', event => {
       const point = event.touches[0];
@@ -713,7 +720,7 @@ function editorDialog(id = null) {
       return false;
     }
   }
-  if (phoneBoard) {
+  if (touchCardDevice) {
     const caretSpace = el('div', 'card-caret-space');
     caretSpace.hidden = true;
     caretSpace.setAttribute('aria-hidden', 'true');
@@ -749,9 +756,11 @@ function editorDialog(id = null) {
       .revealCaret);
     d.viewportResize = () => {
       if (modalState !== d) return;
-      const view = window.visualViewport;
-      modal.style.setProperty('--card-view-height', (view?.height || innerHeight) + 'px');
+      const view = window.visualViewport,
+        height = Math.min(view?.height || innerHeight, innerHeight);
+      modal.style.setProperty('--card-view-height', height + 'px');
       modal.style.setProperty('--card-view-top', (view?.offsetTop || 0) + 'px');
+      if (isIPad) fitIPadCard(d, title, height, view?.scale ?? 1);
       d.revealCaret();
     };
     window.addEventListener('resize', d.viewportResize);
@@ -768,7 +777,7 @@ function editorDialog(id = null) {
       .matches) d.prepareBody();
   }
   // Restore text focus before motion, with new typing appending to the body.
-  if (isIPhone) modal.focus({
+  if (d.fullscreen) modal.focus({
     preventScroll: true
   });
   else {
@@ -780,7 +789,7 @@ function editorDialog(id = null) {
   }
   scroller.scrollTop = 0;
   d.updateScroll();
-  if (!isIPhone) {
+  if (!d.fullscreen) {
     // Keep the original top edge when input changes line wrapping. The inner
     // scroller takes over once the content reaches the viewport edge.
     modal.style.setProperty('--card-opening-top', `${modal.getBoundingClientRect().top}px`);
@@ -793,6 +802,27 @@ function editorDialog(id = null) {
       d.bodyFrame = requestAnimationFrame(() => d.prepareBody());
     });
   }
+}
+
+function fitIPadCard(d, title, height, scale) {
+  const editing = document.activeElement === d.body || document.activeElement === title;
+  // An iPad host can resize the iframe itself, or only its visual viewport.
+  // Capture the unobstructed height independently for each window width.
+  if (!editing || d.uncoveredWidth !== innerWidth) {
+    d.uncoveredWidth = innerWidth;
+    d.uncoveredHeight = innerHeight;
+  }
+  d.softwareKeyboard = editing && scale <= 1.01 && Math.max(innerHeight, d.uncoveredHeight) - height >= 80;
+  if (!d.softwareKeyboard) return;
+  iPadKeyboardUsed = false;
+  if (d.fullscreen || d.iPadLayout !== 'automatic' || d.motionClosing) return;
+  settleCardMotion();
+  d.fullscreen = true;
+  modal.classList.remove('card-position-anchored');
+  modal.classList.add('card-fullscreen');
+  // Keep the mounted editor and its active selection through the layout change.
+  d.bottom.prepend(d.tagBadges);
+  positionEditorTags(d);
 }
 
 function editCard(id) {

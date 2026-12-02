@@ -2,7 +2,7 @@
 
 A plain-text card board for Standard Notes, built from scratch.
 
-**[Preview](https://joshuazang.github.io/IM-style-editor/mosaic/index.html?preview=1) · [Install](https://joshuazang.github.io/IM-style-editor/mosaic.ext.json) · [Download 1.5.60](https://joshuazang.github.io/IM-style-editor/Mosaic-1.5.60.zip)**
+**[Preview](https://joshuazang.github.io/IM-style-editor/mosaic/index.html?preview=1) · [Install](https://joshuazang.github.io/IM-style-editor/mosaic.ext.json) · [Download 1.5.61](https://joshuazang.github.io/IM-style-editor/Mosaic-1.5.61.zip)**
 
 Mosaic and IM-style-editor 4.x are separate plugins sharing one note format and
 one source core. Choose either editor for the same note in Standard Notes. No
@@ -83,6 +83,11 @@ This is the current note's board, rather than an account-wide dashboard.
   Iris blue with dark text. Default removes the optional color field.
 - More → **Card View dimming** offers **Low**, the original backdrop, and
   **High**, a darker neutral backdrop behind open cards in this note.
+- iPad cards open full screen for touch editing. The card fits above the
+  software keyboard and scrolls the caret into view. Tap outside the text or
+  swipe to scroll to dismiss the keyboard. Opening a card with the external
+  keyboard uses a window. Choose **iPad Card View** in More to set **Full Screen**
+  or **Windowed** for this note.
 - More → **Color palette** offers Sage (the original soft green), Paper (white
   and charcoal), and Sand (warm cream). These affect the board and default cards;
   explicit card colors are retained. All palettes stay light regardless of the OS setting.

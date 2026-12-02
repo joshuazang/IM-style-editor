@@ -391,11 +391,12 @@ dialog{max-height:calc(100dvh - 24px);border-radius:19px}
 
 /* The same card surface expands from its Board rectangle. */
 .card-edit-dialog{transform-origin:top left}
-.is-iphone .card-edit-dialog[open]{position:fixed;inset:0;margin:0;width:100%;max-width:none;height:var(--card-view-height,100dvh);max-height:var(--card-view-height,100dvh);top:var(--card-view-top,0px);bottom:auto;border:0;border-radius:0;overflow:hidden}
-.is-iphone .card-edit-dialog #modal-content{flex:1;height:100%;max-height:100%;border-radius:0;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
-.is-iphone .card-detail-scroll{flex:1 1 auto}
-.is-iphone .card-detail-bottom{padding-bottom:env(safe-area-inset-bottom)}
-.is-iphone .card-detail-tags{position:static;max-height:none;overflow:visible;margin:0;padding:2px 14px 4px}
+.card-fullscreen[open]{position:fixed;inset:0;margin:0;width:100%;max-width:none;height:var(--card-view-height,100dvh);max-height:var(--card-view-height,100dvh);top:var(--card-view-top,0px);bottom:auto;border:0;border-radius:0;overflow:hidden}
+.card-edit-dialog.card-fullscreen #modal-content{flex:1;height:100%;max-height:100%;border-radius:0;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+.card-read-dialog.card-fullscreen #modal-content{max-height:100%;overflow:auto}
+.card-fullscreen .card-detail-scroll{flex:1 1 auto}
+.card-fullscreen .card-detail-bottom{padding-bottom:env(safe-area-inset-bottom)}
+.card-fullscreen .card-detail-tags{position:static;max-height:none;overflow:visible;margin:0;padding:2px 14px 4px}
 
 .card-edit-dialog::backdrop{backdrop-filter:none;-webkit-backdrop-filter:none}
 :root[data-mosaic-card-backdrop=high] :is(.card-edit-dialog,.card-read-dialog)::backdrop{background:rgb(0 0 0 / 60%)}
@@ -405,7 +406,7 @@ dialog{max-height:calc(100dvh - 24px);border-radius:19px}
 .card-detail-scroll:has(.editor-body[aria-busy=true]){scrollbar-color:transparent transparent}
 .card-detail-scroll:has(.editor-body[aria-busy=true])::-webkit-scrollbar-thumb{background:transparent}
 /* Center Android cards within the visible keyboard viewport, not the covered window. */
-.is-phone:not(.is-iphone) .card-edit-dialog[open]{position:fixed;top:var(--card-view-top,0px);bottom:calc(100% - var(--card-view-top,0px) - var(--card-view-height,100dvh))}
+.is-phone .card-edit-dialog[open]:not(.card-fullscreen){position:fixed;top:var(--card-view-top,0px);bottom:calc(100% - var(--card-view-top,0px) - var(--card-view-height,100dvh))}
 :root .card-edit-dialog.card-position-anchored[open]{
   --card-frame-top:calc(var(--card-view-top,0px) + 12px + var(--tag-overhang,0px));
   --card-frame-bottom:calc(var(--card-view-top,0px) + var(--card-view-height,100dvh) - 12px - var(--tag-overhang,0px));

@@ -15,7 +15,8 @@ const MosaicModel = (() => {
   const appearance=(settings={})=>({palette:palettes.some(p=>p.id===settings.mosaicPalette)?settings.mosaicPalette:'sage',
     fontSize:typeof settings.mosaicFontSize==='string'&&Object.hasOwn(fontSizes,settings.mosaicFontSize)?settings.mosaicFontSize:'large',
     boardView:settings.mosaicBoardView==='date'?'date':'custom',
-    cardBackdrop:settings.mosaicCardBackdrop==='high'?'high':'low'});
+    cardBackdrop:settings.mosaicCardBackdrop==='high'?'high':'low',
+    iPadCardView:['fullscreen','windowed'].includes(settings.mosaicIPadCardView)?settings.mosaicIPadCardView:'automatic'});
   // Preset IDs are the only saved color values; unknown metadata is preserved.
   const colors=[
     {id:'default',name:'Default'},

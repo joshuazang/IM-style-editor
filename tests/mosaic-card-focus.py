@@ -1,4 +1,4 @@
-"""Cards autofocus at the body end except on iPhone; explicit title focus remains."""
+"""Fullscreen touch cards open without focusing the body. Windowed cards autofocus."""
 import functools,http.server,threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
@@ -14,7 +14,6 @@ profiles=[
  ('iPhone Safari','Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'),
  ('iPhone WebView','Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'),
  ('Android','Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'),
- ('iPad','Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'),
  ('macOS','Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15')]
 try:
  with sync_playwright() as p:
@@ -40,6 +39,6 @@ try:
    e.get_by_role('button',name='Text formatting',exact=True).last.click();expect(e.get_by_role('button',name='Heading 1',exact=True).last).to_be_visible()
    e.get_by_role('button',name='Close',exact=True).click();expect(dialog).not_to_be_visible();expect(capture).to_have_js_property('value',draft);assert page.evaluate('saves.length')==count
    assert not errors,errors
-   print(f'PASS {name}: restored end caret except iPhone, typing appends, explicit title focus, preserved capture draft and zero no-op opening/closing writes',flush=True);context.close()
+   print(f'PASS {name}: touchscreen opening focus, desktop end caret, typing appends, preserved draft and zero no-op writes',flush=True);context.close()
   browser.close()
 finally:server.shutdown()

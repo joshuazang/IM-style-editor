@@ -29,12 +29,23 @@ const cardTimestampFormat = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit'
 });
 const isIPhone = /\biPhone\b/i.test(navigator.userAgent);
-const phoneBoard = navigator.userAgentData?.mobile === true ||
-  /\biPhone\b|\biPod\b|Android.*\bMobile\b|Windows Phone/i.test(navigator.userAgent);
+const isIPad = /\biPad\b/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 0 && (navigator.platform === 'MacIntel' || /\bMacintosh\b/i.test(navigator.userAgent)));
+const phoneBoard = !isIPad && (navigator.userAgentData?.mobile === true ||
+  /\biPhone\b|\biPod\b|Android.*\bMobile\b|Windows Phone/i.test(navigator.userAgent));
+const touchCardDevice = phoneBoard || isIPad;
 const boardPreviewRatio = phoneBoard ? 8 : 14,
   boardPinnedRatio = phoneBoard ? 6 : 8;
-document.documentElement.classList.toggle('is-iphone', isIPhone);
 document.documentElement.classList.toggle('is-phone', phoneBoard);
+let iPadKeyboardUsed = false;
+if (isIPad) document.addEventListener('keydown', event => {
+  if (!event.isTrusted || event.isComposing || event.keyCode === 229 || modalState?.softwareKeyboard) return;
+  // An attached keyboard has no browser API. Use keyboard commands as evidence;
+  // ordinary typing can also come from a floating software keyboard.
+  if (event.metaKey || event.ctrlKey || event.key === 'Escape' ||
+    (['Tab', 'Enter', ' '].includes(event.key) && !event.target.closest('input,textarea,[contenteditable]')))
+    iPadKeyboardUsed = true;
+}, true);
 const modal = $('modal'),
   menu = $('menu'),
   viewport = $('viewport'),
@@ -701,7 +712,7 @@ modal.addEventListener('touchstart', event => {
   cardBackSwipe = null;
   const d = modalState,
     point = event.touches[0];
-  if (!isIPhone || d?.kind !== 'edit' || d.busy || d.motionClosing || event.touches.length !== 1 || !point ||
+  if (!d?.fullscreen || d.kind !== 'edit' || d.busy || d.motionClosing || event.touches.length !== 1 || !point ||
     point.clientX > 24 || cardHasTextSelection(d) || event.target.closest('.editor-body,.editor-title,button'))
     return;
   cardBackSwipe = {
@@ -774,7 +785,8 @@ function cardHasTextSelection(d) {
 }
 
 function dismissCardKeyboard() {
-  if (!phoneBoard || modalState?.kind !== 'edit') return false;
+  const d = modalState;
+  if (d?.kind !== 'edit' || !(phoneBoard || (isIPad && (d.fullscreen || d.softwareKeyboard)))) return false;
   const field = document.activeElement;
   if (modal.contains(field) && field.matches('.editor-body,.editor-title')) {
     field.blur();

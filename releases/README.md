@@ -100,6 +100,7 @@ file contents: their original bytes are retained.
 
 ## Mosaic
 
+- [1.5.60](mosaic/1.5.60/)
 - [1.5.59](mosaic/1.5.59/)
 - [1.5.58](mosaic/1.5.58/)
 - [1.5.57](mosaic/1.5.57/)
