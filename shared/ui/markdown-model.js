@@ -331,8 +331,23 @@ const imMarkdown=(()=>{
     if(start.pos===undefined||end.pos===undefined)return;
     copyTaskText(event,taskClipboardText(doc,start.pos,end.pos));
   }
-  function render(target,doc,onCheck,{revealSpoilers=true,spoilerReveals}={}){
+  function render(target,doc,onCheck,{revealSpoilers=true,spoilerReveals,search=''}={}){
     let checkbox=0;const document=target.ownerDocument;
+    const matches=search?imSearchDocumentSpans(doc,search):[];
+    let matchIndex=0;
+    function textDOM(text,pos){
+      while(matches[matchIndex]?.to<=pos)matchIndex++;
+      const end=pos+text.length;
+      if(!(matches[matchIndex]?.from<end))return document.createTextNode(text);
+      const spans=[];
+      for(let i=matchIndex;matches[i]?.from<end;i++){
+        const {from,to}=matches[i];
+        spans.push({from:Math.max(0,from-pos),to:Math.min(text.length,to-pos)});
+      }
+      const fragment=document.createDocumentFragment();
+      imAppendSearchText(fragment,text,spans);
+      return fragment;
+    }
     function hiddenText(from){
       const cover=document.createElement('span'),content=document.createElement('span');
       cover.className='im-spoiler';
@@ -356,7 +371,7 @@ const imMarkdown=(()=>{
       return spoiler;
     }
     function nodeDOM(node,pos){
-      if(node.isText){let out=document.createTextNode(node.text);for(const mark of node.marks){if(mark.type===spoilerMark)continue;const wrap=document.createElement(mark.type===schema.marks.strong?'strong':mark.type===schema.marks.em?'em':'s');wrap.append(out);out=wrap;}return out;}
+      if(node.isText){let out=textDOM(node.text,pos);for(const mark of node.marks){if(mark.type===spoilerMark)continue;const wrap=document.createElement(mark.type===schema.marks.strong?'strong':mark.type===schema.marks.em?'em':'s');wrap.append(out);out=wrap;}return out;}
       if(node.type===schema.nodes.horizontal_rule)return document.createElement('hr');
       if(node.type===schema.nodes.hard_break)return document.createTextNode('\n');
       const names={paragraph:'p',heading:'h'+node.attrs.level,blockquote:'blockquote',bullet_list:'ul',ordered_list:'ol',list_item:'li',table:'table',table_row:'tr',table_cell:'td',table_header:'th'};

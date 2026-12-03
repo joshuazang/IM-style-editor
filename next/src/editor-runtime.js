@@ -591,13 +591,13 @@ function ImEditor() {
   const emojiOrder = dt.useMemo(() => imEmojiOrder(noteMessages, editorSettings), [noteMessages, editorSettings
     .reactionOrder, editorSettings.deletedEmojis
   ]);
+  const search = pinView ? "" : searchQuery.trim().toLocaleLowerCase();
   const visibleMessages = dt.useMemo(() => {
-    const h = pinView ? "" : searchQuery.trim().toLocaleLowerCase();
-    return noteMessages.filter(R => (!h || (imMarkdown.message(R).text.toLocaleLowerCase().includes(h) ||
-      imFormat.title(R).toLocaleLowerCase().includes(h)) || R.reactions.some(B => B.includes(h))) && (
+    return noteMessages.filter(R => (!search || (imMarkdown.message(R).text.toLocaleLowerCase().includes(search) ||
+      imFormat.title(R).toLocaleLowerCase().includes(search)) || R.reactions.some(B => B.includes(search))) && (
       pinView || !tagFilter || (tagFilter === imUntagged ? !R.reactions.length : R.reactions.includes(
         tagFilter))) && (!pinView || imPinIds(editorSettings).includes(R.id)))
-  }, [noteMessages, searchQuery, tagFilter, pinView, editorSettings]);
+  }, [noteMessages, search, tagFilter, pinView, editorSettings]);
   dt.useEffect(() => {
     const find = event => {
       if (event.defaultPrevented || event.isComposing || pinView || trashOpen || selectedIds.size || !noteReady || event
@@ -643,7 +643,7 @@ function ImEditor() {
     if (next !== settings) saveMessages(messages, next)?.catch(() => {});
   };
   const rowRevision = dt.useMemo(() => ({}), [selectedIds, replyHighlight.id, messageMenu?.messageId, editingId,
-    pinView, editorSettings
+    pinView, editorSettings, search
   ]);
   const viewport = imUseMessageViewport({
     scroller: messageListRef,
@@ -1392,11 +1392,12 @@ function ImEditor() {
                       selecting: Ee
                     }), imFormat.title(h) && x.jsx("div", {
                       className: "message-title",
-                      children: imFormat.title(h)
+                      children: imSearchChildren(imFormat.title(h), search)
                     }), x.jsx(ImMarkdownMessage, {
                       message: h,
                       selecting: Ee,
                       noteId: noteAtRender?.uuid,
+                      search,
                       onCheck: index => {
                         if (noteRef.current !== noteAtRender) return;
                         if (Ee) {
@@ -1452,7 +1453,7 @@ function ImEditor() {
                               })
                             }), x.jsx("span", {
                               className: "emoji-tag-emoji",
-                              children: Ht
+                              children: imSearchChildren(Ht, search)
                             })]
                           }, Ht))
                       }), x.jsxs("div", {

@@ -73,6 +73,7 @@ BROWSER_SUITES = (
     'shared-controls-smoke.py',
     'composer-typography.py',
     'date-navigation-browser.py',
+    'search-highlight-browser.py',
     'ui-layout-regressions.py',
 )
 

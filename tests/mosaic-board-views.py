@@ -135,6 +135,11 @@ def run(browser, width):
     assert backdrop(dialog) == ['rgba(32, 56, 41, 0.333)', 'blur(4px)']
     editor.get_by_role('button', name='Done', exact=True).click()
 
+    page.evaluate('notes.b={uuid:"b",content_type:"Note",content:{text:""}};switchNote("b")')
+    expect(editor.locator('html')).to_have_attribute('data-mosaic-card-backdrop','low')
+    page.evaluate('switchNote("a")')
+    expect(editor.locator('html')).to_have_attribute('data-mosaic-card-backdrop','high')
+
     page.evaluate('(phone)=>openEditor("a","/mosaic/index.html",phone)', phone)
     expect(day('Feb 3')).to_be_visible()
     expect(editor.locator('html')).to_have_attribute('data-mosaic-card-backdrop','high')

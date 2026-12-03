@@ -436,6 +436,7 @@ function fillEmojiTag(badge, tag) {
 function cardNode(message, width) {
   const s = active,
     parts = MosaicModel.preview(message),
+    search = s.view.query.toLocaleLowerCase(),
     pinned = MosaicModel.pins(s.settings).includes(message.id);
   const node = el('article', 'card' + (pinned ? ' is-pinned' : '') + (s.view.selected.has(message.id) ?
     ' selected' : ''));
@@ -459,7 +460,11 @@ function cardNode(message, width) {
     s.view.selecting ? toggleSelection(message.id) : writable(s) ? editorDialog(message.id) : readCard(message
       .id);
   };
-  if (parts.title) node.append(el('h2', 'card-title', parts.title));
+  if (parts.title) {
+    const title = el('h2', 'card-title');
+    imAppendSearchText(title, parts.title, imSearchSpans(parts.title, search));
+    node.append(title);
+  }
   if (message.replyTo) node.append(el('div', 'card-reply', imMarkdown.snippet(message.replyTo).replace(/\s+/g,
     ' ').slice(0, 150) || 'Quoted message'));
   if (parts.body) {
@@ -475,7 +480,7 @@ function cardNode(message, width) {
         messages: s.messages.map(m => m === source ? imFormat.editMessage(m, imMarkdown.toggleCheck(m
           .text, index)) : m)
       }));
-    }, {revealSpoilers: false});
+    }, {revealSpoilers: false, search});
     node.append(body);
   }
   if (message.reactions.length) {

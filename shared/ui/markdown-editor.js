@@ -124,6 +124,17 @@ const imRichField=(()=>{
       return decorations;
     };
   }
+  function searchDecorations(query){
+    const blocks=new WeakMap();
+    let previousDoc,decorations;
+    return ({doc})=>{
+      if(doc===previousDoc)return decorations;
+      previousDoc=doc;
+      decorations=DecorationSet.create(doc,imSearchDocumentSpans(doc,query,blocks).map(({from,to})=>
+        Decoration.inline(from,to,{class:'im-search-match'})));
+      return decorations;
+    };
+  }
   function create(options={}){
     const phone=navigator.userAgentData?.mobile===true||/\biPhone\b|\biPod\b|Android.*\bMobile\b|Windows Phone/i.test(navigator.userAgent);
     const dom=document.createElement('div'),wrapper=document.createElement('div'),main=document.createElement('div'),toolbar=document.createElement('div');
@@ -310,7 +321,7 @@ const imRichField=(()=>{
       return true;
     }
     view=new EditorView({mount:dom},{state:newState(options.doc??parseValue(source)),attributes:attrs,editable:()=>!disabled&&!readOnly,
-      decorations:options.capture?composerWrapping():undefined,
+      decorations:options.search?searchDecorations(options.search):options.capture?composerWrapping():undefined,
       preferSelectionExtent:()=>preferSelectionExtent,
       dispatchTransaction:transaction=>{
         const before=view.state.doc,result=view.state.applyTransaction(transaction);

@@ -348,6 +348,23 @@ function cardBodyStart(text, settings, doc) {
   return imMarkdown.preview(text, firstLines, undefined, doc);
 }
 
+function revealCardSearchMatch(scroller) {
+  const target = [...scroller.querySelectorAll('.im-search-match')].find(mark =>
+    !mark.closest('[hidden],:is(.im-spoiler,.im-spoiler-edit):not([data-revealed])'));
+  if (!target) return;
+  const match = target.getClientRects()[0], bounds = scroller.getBoundingClientRect();
+  if (!match) return;
+  if (match.top < bounds.top || match.bottom > bounds.bottom) {
+    scroller.scrollTop += match.top - bounds.top - Math.max(0, (scroller.clientHeight - match.height) / 2);
+  }
+  const table = target.closest('.im-md-table-wrap');
+  if (table) {
+    const {left, right} = table.getBoundingClientRect();
+    if (match.left < left) table.scrollLeft += match.left - left;
+    else if (match.right > right) table.scrollLeft += match.right - right;
+  }
+}
+
 function editorDialog(id = null) {
   if (!id) {
     $('capture-input').focus();
@@ -383,7 +400,8 @@ function editorDialog(id = null) {
     titleNormalized = MosaicModel.normalized(currentTitle),
     originalNewline = (/\r\n|\n|\r/.exec(original) || ['\n'])[0];
   const sourceRect = cardTransitionRect(mounted.get(id));
-  const initialText = restored?.text ?? original;
+  const initialText = restored?.text ?? original,
+    search = s.view.query.toLocaleLowerCase();
   const d = openModal('edit', 'Edit card');
   d.sourceRect = sourceRect;
   Object.assign(d, {
@@ -418,7 +436,8 @@ function editorDialog(id = null) {
   title.value = currentTitle;
   title.enterKeyHint = 'enter';
   title.hidden = !d.titleUnlocked;
-  const titlePreview = el('h3', 'detail-title', currentTitle);
+  const titlePreview = el('h3', 'detail-title');
+  imAppendSearchText(titlePreview, currentTitle, imSearchSpans(currentTitle, search));
   titlePreview.hidden = !currentTitle || d.titleUnlocked;
   const spoilerReveals = cardSpoilerReveals(id, initialText),
     fullBody = initialText === message.text ? imMarkdown.message(message).doc : imMarkdown.parse(initialText),
@@ -430,6 +449,7 @@ function editorDialog(id = null) {
       value: startBody.text,
       doc: startBody.doc,
       spoilerReveals,
+      search,
       readOnly: !startBody.complete,
       focusOnCheck: !touchCardDevice,
       preferLineBreakSelectionExtent: true
@@ -455,6 +475,7 @@ function editorDialog(id = null) {
   // Markdown tree repeatedly during opening, typing and width changes.
   // A bounded first page lets compositor motion start before laying out a
   // very long visual document. Never expose a partial value to user edits.
+  let openingPositionSet = false;
   d.prepareBody = () => {
     if (modalState !== d || d.bodyReady) return;
     cancelAnimationFrame(d.bodyFrame);
@@ -470,6 +491,7 @@ function editorDialog(id = null) {
     d.bodyReady = true;
     d.deferBodyUntilMotion = false;
     scroller.scrollTop = top;
+    if (search && openingPositionSet) revealCardSearchMatch(scroller);
   };
   const prepareForInput = event => {
     if (event.type === 'keydown' && ['Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key))
@@ -774,8 +796,8 @@ function editorDialog(id = null) {
     if (scroller.scrollHeight <= scroller.clientHeight + 2 * line || matchMedia('(prefers-reduced-motion: reduce)')
       .matches) d.prepareBody();
   }
-  // Restore text focus before motion, with new typing appending to the body.
-  if (d.fullscreen) modal.focus({
+  // Search opens for reading. Ordinary desktop opens still append on typing.
+  if (d.fullscreen || search) modal.focus({
     preventScroll: true
   });
   else {
@@ -786,6 +808,8 @@ function editorDialog(id = null) {
     });
   }
   scroller.scrollTop = 0;
+  openingPositionSet = true;
+  if (search && d.bodyReady) revealCardSearchMatch(scroller);
   d.updateScroll();
   if (!d.fullscreen) {
     // Keep the original top edge when input changes line wrapping. The inner
@@ -832,7 +856,8 @@ function readCard(id) {
     message = s?.messages.find(m => m.id === id);
   if (!message) return;
   const d = openModal('read', 'Card'),
-    parts = MosaicModel.preview(message);
+    parts = MosaicModel.preview(message),
+    search = s.view.query.toLocaleLowerCase();
   if (message.replyTo) {
     const quote = button('Show quoted card', null, () => {
       closeModal();
@@ -843,13 +868,16 @@ function readCard(id) {
   }
   const body = el('div', 'reader-body im-rich-display');
   const spoilerReveals = cardSpoilerReveals(id, message.text);
-  imMarkdown.render(body, imMarkdown.message(message).doc, undefined, {spoilerReveals});
+  imMarkdown.render(body, imMarkdown.message(message).doc, undefined, {spoilerReveals, search});
   d.rememberSpoilers = () => rememberCardSpoilers(id, message.text, spoilerReveals);
-  d.root.append(el('h3', 'reader-title', parts.title), body, el('p', 'reader-meta', metaText(message)));
+  const title = el('h3', 'reader-title');
+  imAppendSearchText(title, parts.title, imSearchSpans(parts.title, search));
+  d.root.append(title, body, el('p', 'reader-meta', metaText(message)));
   const tags = el('div', 'reader-tags');
   for (const tag of message.reactions) tags.append(el('span', 'card-tag', tag));
   d.root.append(tags);
   actions(d, [button('Copy', 'copy', () => safeRun(() => copyRecords(s, [message])), 'secondary-button'), button(
     'Reply', 'reply', () => replyTo(id), 'secondary-button'), button('Edit', 'edit', () => editCard(id),
     'primary-button')]);
+  if (search) revealCardSearchMatch(d.fullscreen ? d.root : modal);
 }

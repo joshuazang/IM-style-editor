@@ -39,8 +39,14 @@ const ImVisualField=dt.forwardRef((props,ref)=>{
 });
 const ImPrivateTextarea=dt.forwardRef((props,ref)=>props.id==='append-text'?x.jsx(ImVisualField,{...props,ref}):x.jsx('textarea',{...props,...imPrivateTextProps,ref}));
 const ImPrivateInput=dt.forwardRef((props,ref)=>x.jsx('input',{...props,...imPrivateTextProps,ref}));
-const ImMarkdownMessage=dt.memo(function({message,onCheck,selecting,noteId}){
+function imSearchChildren(text,query){
+  const spans=imSearchSpans(text,query);
+  return spans.length?imSearchTextParts(text,spans).map((part,index)=>part.match?
+    x.jsx('mark',{className:'im-search-match',children:part.text},index):part.text):text;
+}
+const ImMarkdownMessage=dt.memo(function({message,onCheck,selecting,noteId,search}){
   const node=dt.useRef(null),callback=dt.useRef(onCheck);callback.current=onCheck;
-  dt.useLayoutEffect(()=>{imMarkdown.render(node.current,imMarkdown.message(message).doc,index=>callback.current?.(index));},[message.text,noteId]);
+  const spoilerReveals=dt.useMemo(()=>new Map(),[message.text,noteId]);
+  dt.useLayoutEffect(()=>{imMarkdown.render(node.current,imMarkdown.message(message).doc,index=>callback.current?.(index),{search,spoilerReveals});},[message.text,search,spoilerReveals]);
   return x.jsx('div',{ref:node,className:'message-body im-rich-display','data-selecting':selecting?'true':undefined});
 });
