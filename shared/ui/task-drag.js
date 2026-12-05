@@ -66,6 +66,25 @@ function imTaskDrag(root,getView,positions,editingContext){
     return target;
   }
 
+  function liftNestedDrop(view,target,y){
+    if(!target)return null;
+    const doc=view.state.doc,$at=doc.resolve(target.pos),$source=doc.resolve(drag.from);
+    if($at.sameParent($source))return target;
+    // A drag can rearrange existing siblings, but cannot indent a task.
+    let rowDepth=0,sameList=false;
+    for(let depth=$at.depth;depth>0;depth--){
+      if($at.node(depth).type!==list_item)continue;
+      rowDepth=depth;
+      sameList=$at.start(depth-1)===$source.start();
+      if(sameList)break;
+    }
+    if(!rowDepth)return target;
+    const row=view.nodeDOM($at.before(rowDepth));
+    if(row?.nodeType!==1)return null;
+    const bounds=row.getBoundingClientRect(),after=y>=(bounds.top+bounds.bottom)/2;
+    return {pos:after?$at.after(rowDepth):$at.before(rowDepth),after,y:after?bounds.bottom:bounds.top,bounds,sameList};
+  }
+
   function removal(doc,from,task){
     let $at=doc.resolve(from),start=from,end=from+task.nodeSize;
     // Removing the last item also removes its empty list and any empty quotes.
@@ -163,7 +182,7 @@ function imTaskDrag(root,getView,positions,editingContext){
     let target=null;
     if(x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom){
       const view=getView();
-      target=joinAtChecklistEdge(view,targetAt(view,x,y));
+      target=liftNestedDrop(view,joinAtChecklistEdge(view,targetAt(view,x,y)),y);
       if(target&&target.pos>=remove.start&&target.pos<=remove.end)target=null;
     }
     drag.target=target;

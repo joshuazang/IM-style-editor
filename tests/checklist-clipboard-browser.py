@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
@@ -235,6 +236,31 @@ def drag_across_document(page, field, mosaic):
     drop(field.get_by_text('Follow-up',exact=True))
     expect(field.locator(':scope > ul + p + p + ul')).to_contain_text('Moving')
     expect(field.locator(':scope > ul').first.locator(':scope > li')).to_have_count(7)
+
+    fill_field(field,'- [x] Moving\n\nBetween\n\n'+checklist+'\n  - [ ] Existing child\n\nBelow')
+    grab(field.locator('[aria-checked="true"]'))
+    drop(field.get_by_text('Existing child',exact=True),after=True)
+    expect(field.locator(':scope > ul')).to_have_count(1)
+    assert rows() == consecutive+['Moving']
+    expect(field.locator(':scope > ul > li').nth(6).locator('li')).to_have_text('Existing child')
+    expect(field.locator(':scope > ul > li').last.locator('li')).to_have_count(0)
+    saved = field.evaluate('node=>node.value')
+    assert re.search(r'^[-*] \[x\] Moving$',saved,re.MULTILINE)
+    assert re.search(r'^ +[-*] \[ \] Existing child$',saved,re.MULTILINE)
+
+    fill_field(field,'- [ ] Parent\n  - [ ] First child\n    - [ ] Grandchild\n  - [x] Second child\n- [ ] Last task')
+    children = field.locator(':scope > ul > li > .im-md-item > ul > li > .im-md-item > p')
+    grab(field.locator('[aria-checked="true"]'))
+    drop(field.get_by_text('First child',exact=True))
+    assert children.all_text_contents() == ['Second child','First child']
+    grab(field.locator('[aria-checked="true"]'))
+    drop(field.get_by_text('Grandchild',exact=True),after=True)
+    assert children.all_text_contents() == ['First child','Second child']
+    grab(field.locator('[aria-checked="true"]'))
+    drop(field.get_by_text('Last task',exact=True),after=True)
+    assert rows() == ['Parent','Last task','Second child']
+    expect(children).to_have_text(['First child'])
+    expect(field.get_by_text('Grandchild',exact=True)).to_be_visible()
 
     mixed = 'Intro text\n\n## Heading\n\n> Quoted text\n\n5. First\n6. Second\n\n- [x] **Solo**\n  - [ ] Child'
     fill_field(field,mixed)
