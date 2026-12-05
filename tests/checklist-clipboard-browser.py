@@ -180,6 +180,62 @@ def drag_across_document(page, field, mosaic):
     drop(field.locator(':scope > ul > li').last,after=True)
     assert rows() == tasks
 
+    consecutive = ['Item '+str(i) for i in range(1,8)]
+    checklist = '\n'.join('- [ ] '+text for text in consecutive)
+    def edge_coordinates(row, after):
+        row.scroll_into_view_if_needed()
+        box = row.bounding_box()
+        scroller.evaluate('''(node,y)=>{
+            const bounds=node.getBoundingClientRect();
+            node.scrollTop+=y-(bounds.top+Math.min(bounds.bottom,innerHeight))/2;
+        }''',box['y']+(box['height'] if after else 0))
+        box = row.bounding_box()
+        return box['x']+25, box['y']+(box['height'] if after else 0)
+
+    for after, numbered in ((False,False),(True,False),(True,True)):
+        target_text = ('\n'.join(f'{i}. [ ] {text}' for i,text in enumerate(consecutive,1))
+                       if numbered else checklist)
+        source = ('- [x] Moving\n\nBetween\n\n'+target_text+'\n\nBelow' if after else
+                  'Above\n\n'+target_text+'\n\nBetween\n\n- [x] Moving')
+        fill_field(field,source)
+        grab(field.locator('[aria-checked="true"]'))
+        lists = field.locator(':scope > ul, :scope > ol')
+        destination = lists.nth(1 if after else 0)
+        edge_row = destination.locator(':scope > li').last if after else destination.locator(':scope > li').first
+        x, y = edge_coordinates(edge_row,after)
+        offset = 1 if after else -1
+        page.mouse.move(x,y-4*offset)
+        expect(marker).to_be_visible()
+        expect(marker).to_have_attribute('data-side','after' if after else 'before')
+        inside = marker.bounding_box()
+        assert edge_row.evaluate('(node,[x,y])=>!node.contains(document.elementFromPoint(x,y))',[x,y+offset])
+        page.mouse.move(x,y+offset)
+        marker.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        expect(marker).to_be_visible()
+        outside = marker.bounding_box()
+        assert all(abs(inside[key]-outside[key])<1 for key in inside), [inside,outside]
+        page.mouse.up()
+        expect(lists).to_have_count(1)
+        assert lists.locator(':scope > li > .im-md-item > p').all_text_contents() == (
+            consecutive+['Moving'] if after else ['Moving']+consecutive)
+        expect(field.locator('[aria-checked="true"]')).to_have_count(1)
+        # Nudging the current edge row itself outside the list is also a no-op.
+        before = field.evaluate('node=>node.value')
+        edge_check = field.locator('[aria-checked="true"]')
+        grab(edge_check)
+        x, y = edge_coordinates(edge_check.locator('..'),after)
+        page.mouse.move(x,y+offset)
+        expect(marker).to_have_count(1)
+        expect(marker).to_be_hidden()
+        page.mouse.up()
+        expect(field).to_have_js_property('value',before)
+
+    fill_field(field,checklist+'\n\n\n\nFollow-up\n\n- [x] Moving')
+    grab(field.locator('[aria-checked="true"]'))
+    drop(field.get_by_text('Follow-up',exact=True))
+    expect(field.locator(':scope > ul + p + p + ul')).to_contain_text('Moving')
+    expect(field.locator(':scope > ul').first.locator(':scope > li')).to_have_count(7)
+
     mixed = 'Intro text\n\n## Heading\n\n> Quoted text\n\n5. First\n6. Second\n\n- [x] **Solo**\n  - [ ] Child'
     fill_field(field,mixed)
     original = field.evaluate('node=>node.imRich.view.state.doc.toJSON()')

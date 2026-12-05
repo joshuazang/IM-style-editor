@@ -46,6 +46,26 @@ function imTaskDrag(root,getView,positions,editingContext){
     return view.posAtDOM(parent,Array.prototype.indexOf.call(parent.childNodes,element));
   }
 
+  const isTask=node=>node?.type===list_item&&node.attrs.checked!==null;
+
+  function joinAtChecklistEdge(view,target){
+    if(!target||target.kind==='line')return target;
+    const $at=view.state.doc.resolve(target.pos);
+    // A margin beside a checklist and the edge row itself share one drop point.
+    // An intervening paragraph remains a separate boundary in the document.
+    for(const after of [target.after,!target.after]){
+      const list=after?$at.nodeBefore:$at.nodeAfter;
+      const item=after?list?.lastChild:list?.firstChild;
+      if(!isTask(item))continue;
+      const pos=target.pos+(after?-1:1);
+      const row=view.nodeDOM(after?pos-item.nodeSize:pos);
+      if(row?.nodeType!==1)continue;
+      const bounds=row.getBoundingClientRect();
+      return {pos,after,y:after?bounds.bottom:bounds.top,bounds};
+    }
+    return target;
+  }
+
   function removal(doc,from,task){
     let $at=doc.resolve(from),start=from,end=from+task.nodeSize;
     // Removing the last item also removes its empty list and any empty quotes.
@@ -62,11 +82,13 @@ function imTaskDrag(root,getView,positions,editingContext){
     const state=view.state,tr=state.tr.delete(remove.start,remove.end);
     let pos=tr.mapping.map(target.pos),content=bullet_list.create(null,task),indent=1;
     const $at=tr.doc.resolve(pos);
+    const joinsOrderedChecklist=$at.parent.type===ordered_list&&(target.sameList||
+      (!$at.nodeBefore&&isTask($at.nodeAfter))||(!$at.nodeAfter&&isTask($at.nodeBefore)));
     if(target.kind==='line'){
       if(tr.doc.nodeAt(pos)?.type===hard_break)tr.delete(pos,pos+1);
       tr.split(pos);
       pos++;
-    }else if($at.parent.type===bullet_list||($at.parent.type===ordered_list&&target.sameList)){
+    }else if($at.parent.type===bullet_list||joinsOrderedChecklist){
       content=task;
       indent=0;
     }else if($at.parent.type===ordered_list){
@@ -140,7 +162,8 @@ function imTaskDrag(root,getView,positions,editingContext){
     const box=clip(scroll.getBoundingClientRect());
     let target=null;
     if(x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom){
-      target=targetAt(getView(),x,y);
+      const view=getView();
+      target=joinAtChecklistEdge(view,targetAt(view,x,y));
       if(target&&target.pos>=remove.start&&target.pos<=remove.end)target=null;
     }
     drag.target=target;
@@ -203,7 +226,7 @@ function imTaskDrag(root,getView,positions,editingContext){
     const item=handle.parentElement,from=positions.get(item)?.(),{doc}=getView().state;
     if(typeof from!=='number')return;
     const task=doc.nodeAt(from);
-    if(task?.type!==list_item||task.attrs.checked===null)return;
+    if(!isTask(task))return;
     event.preventDefault();
     cancel();
     showGrip(handle);
