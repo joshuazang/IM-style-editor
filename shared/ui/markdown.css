@@ -51,9 +51,7 @@
  .im-rich-input .im-md-check[data-task-grip]::after{content:'';position:absolute;left:2px;top:16px;width:8px;height:12px;color:var(--muted,#66706b);background:radial-gradient(circle,currentColor 1px,transparent 1.25px) 0 0/4px 4px;pointer-events:none}
  .im-rich-input li[data-task-dragging]{opacity:.6}
  .im-rich-input li[data-task-dragging]>.im-md-check{cursor:grabbing}
- .im-rich-input li[data-task-drop]::after{content:'';position:absolute;z-index:2;left:-36px;right:0;height:2px;border-radius:2px;background:var(--accent,#28654f);pointer-events:none}
- .im-rich-input li[data-task-drop=before]::after{top:-1px}
- .im-rich-input li[data-task-drop=after]::after{bottom:-1px}
+ .im-task-drop-preview{position:fixed;z-index:80;height:2px;border-radius:2px;background:var(--accent,#28654f);pointer-events:none}
 }
 .im-format-toggle,.im-format-action,.im-rich-send{display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative;width:40px;height:40px;min-width:40px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--ink,#202124);font:500 15px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;touch-action:manipulation}
 .im-format-toggle{margin-bottom:3px}

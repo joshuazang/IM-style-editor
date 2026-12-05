@@ -3,111 +3,6 @@ const imRichField=(()=>{
   const {schema}=imMarkdown,{EditorView,Decoration,DecorationSet}=imRichDeps.view,{EditorState,Selection,TextSelection}=imRichDeps.state;
   const C=imRichDeps.commands,K=imMarkdownCommands;let live=0;
   function plainDoc(text){const content=[];text.split(/\r\n?|\n/).forEach((part,i)=>{if(i)content.push(schema.nodes.hard_break.create());if(part)content.push(schema.text(part));});return schema.nodes.doc.create(null,schema.nodes.paragraph.create(null,content));}
-  function moveTask(view,positions,item,target,after){
-    if(!target||item===target||item.parentElement!==target.parentElement)return;
-    const state=view.state,from=positions.get(item)?.(),to=positions.get(target)?.();
-    if(typeof from!=='number'||typeof to!=='number')return;
-    const origin=state.doc.resolve(from),destination=state.doc.resolve(to);
-    if(!origin.sameParent(destination))return;
-    const task=origin.nodeAfter,sibling=destination.nodeAfter;
-    if(task?.type!==schema.nodes.list_item||task.attrs.checked===null||sibling?.type!==schema.nodes.list_item)return;
-    const end=from+task.nodeSize,boundary=to+(after?sibling.nodeSize:0);
-    if(boundary===from||boundary===end)return;
-    const tr=state.tr.delete(from,end),position=tr.mapping.map(boundary);
-    tr.insert(position,task);
-    const {selection}=state;
-    if(selection instanceof TextSelection&&selection.from>from&&selection.to<end){
-      tr.setSelection(TextSelection.create(tr.doc,position+selection.anchor-from,position+selection.head-from));
-      tr.setStoredMarks(state.storedMarks);
-    }
-    view.dispatch(imRichDeps.history.closeHistory(tr));
-  }
-  function taskGrip(root,getView,positions,editingContext){
-    const document=root.ownerDocument;
-    let drag=null,hovered=null,gripPress=null;
-    function showGrip(next=null){
-      if(next===hovered)return;
-      hovered?.removeAttribute('data-task-grip');
-      hovered=next;
-      hovered?.setAttribute('data-task-grip','');
-    }
-    function cancel(invalidatedItem){
-      if(!invalidatedItem||hovered?.parentElement===invalidatedItem)showGrip();
-      if(!drag||(invalidatedItem&&invalidatedItem!==drag.item&&invalidatedItem!==drag.target))return;
-      const {id,target,handle,item}=drag;
-      drag=null;
-      delete item.dataset.taskDragging;
-      if(target)delete target.dataset.taskDrop;
-      document.removeEventListener('keydown',escape,true);
-      if(handle.hasPointerCapture(id))handle.releasePointerCapture(id);
-    }
-    function escape(event){
-      if(event.key!=='Escape')return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      cancel();
-    }
-    function aim(event){
-      const {item}=drag;
-      const list=item.parentElement;
-      let target=document.elementFromPoint(event.clientX,event.clientY)?.closest('li');
-      while(target&&target.parentElement!==list)target=target.parentElement?.closest('li');
-      if(target===item)target=null;
-      if(drag.target!==target&&drag.target)delete drag.target.dataset.taskDrop;
-      drag.target=target;
-      if(!target)return;
-      const bounds=target.getBoundingClientRect();
-      drag.after=event.clientY>=bounds.top+bounds.height/2;
-      const side=drag.after?'after':'before';
-      if(target.dataset.taskDrop!==side)target.dataset.taskDrop=side;
-    }
-    const current=()=>editingContext()===drag.context&&getView().state.doc===drag.doc;
-    function gripAt(event){
-      if(event.pointerType==='touch'||editingContext()===null)return null;
-      const check=event.target.closest('.im-md-check');
-      if(!check||check.disabled||check.parentElement.parentElement?.children.length<2)return null;
-      const bounds=check.getBoundingClientRect(),offset=event.clientX-bounds.left;
-      return offset>=0&&offset<bounds.width*(12/44)?check:null;
-    }
-    root.addEventListener('pointerdown',event=>{
-      gripPress=null;
-      const handle=gripAt(event);
-      if(!handle||event.button!==0||!event.isPrimary)return;
-      const context=editingContext();
-      event.preventDefault();
-      cancel();
-      showGrip(handle);
-      gripPress=handle;
-      drag={handle,item:handle.parentElement,id:event.pointerId,x:event.clientX,y:event.clientY,context,
-        doc:getView().state.doc,active:false,target:null};
-      handle.setPointerCapture(event.pointerId);
-    });
-    root.addEventListener('pointermove',event=>{
-      if(!drag){showGrip(gripAt(event));return;}
-      if(drag.id!==event.pointerId)return;
-      if(!current()){cancel();return;}
-      if(!drag.active){
-        if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
-        drag.active=true;
-        drag.item.dataset.taskDragging='';
-        document.addEventListener('keydown',escape,true);
-      }
-      aim(event);
-    });
-    root.addEventListener('pointerup',event=>{
-      if(drag?.id!==event.pointerId)return;
-      const drop=drag.active&&current();
-      if(drop)aim(event);
-      const {item,target,after}=drag;
-      cancel();
-      if(drop)moveTask(getView(),positions,item,target,after);
-    });
-    const lost=event=>{if(drag?.id===event.pointerId)cancel();};
-    root.addEventListener('pointercancel',lost);
-    root.addEventListener('lostpointercapture',lost);
-    root.addEventListener('pointerleave',()=>{if(!drag)showGrip();});
-    return {cancel,suppressClick:check=>check===gripPress};
-  }
   function composerWrapping(){
     const cjk=/[\p{Script=Han}\u3000-\u303f\uff01-\uff65]/u;
     let previousDoc, decorations;
@@ -141,7 +36,7 @@ const imRichField=(()=>{
     wrapper.className='im-rich-field';main.className='im-rich-main';toolbar.className='im-format-toolbar';toolbar.hidden=true;toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','Text formatting');
     let config={...options},source=String(options.value??'').replace(/\r\n?/g,'\n'),plain=!!options.plain,context=options.context??'',readOnly=!!options.readOnly,disabled=!!options.disabled,destroyed=false,ime=false,lastIME=0,view,focusRunning=false;
     const listPositions=new WeakMap();
-    const reorder=taskGrip(dom,()=>view,listPositions,()=>disabled||readOnly||plain?null:context);
+    const reorder=imTaskDrag(dom,()=>view,listPositions,()=>disabled||readOnly||plain?null:context);
     let preferSelectionExtent=false;
     let revealedSpoiler=null;
     const spoilerReveals=options.spoilerReveals, persistentSpoilers=new Set();
@@ -402,7 +297,7 @@ const imRichField=(()=>{
         li.append(contentDOM);update(node);
         const control=node=>!!check?.contains(node);
         return {dom:li,contentDOM,update,stopEvent:event=>control(event.target),
-          ignoreMutation:m=>control(m.target)||(m.type==='attributes'&&m.target===li&&['data-task-dragging','data-task-drop'].includes(m.attributeName)),
+          ignoreMutation:m=>control(m.target)||(m.type==='attributes'&&m.target===li&&m.attributeName==='data-task-dragging'),
           destroy:()=>{reorder.cancel(li);check?.removeEventListener('click',click);}};
       }}
     });

@@ -84,11 +84,14 @@ def reorder(page, field):
         page.mouse.move(start['x']+5,start['y']+20)
         page.mouse.down()
         page.mouse.move(x,y,steps=14)
-        expect(destination).to_have_attribute('data-task-drop','after')
+        marker = page.frame_locator('#editor').locator('.im-task-drop-preview')
+        expect(marker).to_be_visible()
+        expect(marker).to_have_attribute('data-side','after')
         if cancel:
             page.keyboard.press('Escape')
         page.mouse.up()
-        expect(field.locator('[data-task-drop],[data-task-dragging]')).to_have_count(0)
+        expect(marker).to_have_count(0)
+        expect(field.locator('[data-task-dragging]')).to_have_count(0)
 
     gesture(cancel=True)
     assert labels() == ['Alpha','Bravo','Charlie']
@@ -105,6 +108,118 @@ def reorder(page, field):
     rows.first.locator(':scope > .im-md-check').click()
     expect(rows.first.locator(':scope > .im-md-check')).to_have_attribute('aria-checked','false')
     assert labels() == ['Bravo','Alpha','Charlie']
+
+
+def drag_across_document(page, field, mosaic):
+    editor = page.frame_locator('#editor')
+    marker = editor.locator('.im-task-drop-preview')
+    scroller = editor.locator('.card-detail-scroll') if mosaic else field
+
+    def rows():
+        return field.locator(':scope > ul > li > .im-md-item > p').all_text_contents()
+
+    def grab(checkbox):
+        checkbox.scroll_into_view_if_needed()
+        box = checkbox.bounding_box()
+        x, y = box['x']+5, box['y']+20
+        assert checkbox.evaluate('(node,[x,y])=>node.contains(document.elementFromPoint(x,y))', [x,y]), box
+        page.mouse.move(x,y)
+        page.mouse.down()
+
+    def drop(target, after=False, line=None):
+        target.scroll_into_view_if_needed()
+        box = target.bounding_box()
+        if line:
+            row_bounds = '''(node,text)=>{
+                const range=document.createRange();
+                range.selectNode([...node.childNodes].find(child=>child.textContent===text));
+                const {top,height}=range.getClientRects()[0];
+                return {top,height};
+            }'''
+            row = target.evaluate(row_bounds,line)
+            scroller.evaluate('''(node,top)=>{
+                const bounds=node.getBoundingClientRect();
+                node.scrollTop+=top-(bounds.top+Math.min(bounds.bottom,innerHeight))/2;
+            }''',row['top'])
+            row = target.evaluate(row_bounds,line)
+            y = row['top'] + (0.8 if after else 0.2)*row['height']
+        else:
+            y = box['y'] + (0.8 if after else 0.2)*box['height']
+        page.mouse.move(box['x']+min(25,box['width']/2),y)
+        expect(marker).to_be_visible()
+        expect(marker).to_have_attribute('data-side','after' if after else 'before')
+        page.mouse.up()
+        expect(marker).to_have_count(0)
+
+    # Each viewport starts with the destination out of sight. Hold at the edge
+    # without emitting further pointermove events and let the editor scroll.
+    tasks = [f'Task {i:02d}' for i in range(26)]
+    fill_field(field, '\n'.join(f'- [{"x" if i==25 else " "}] {text}' for i,text in enumerate(tasks)))
+    checks = field.get_by_role('checkbox')
+    grab(checks.last)
+    assert scroller.evaluate('node=>node.scrollTop') > 100
+    box = scroller.bounding_box()
+    page.mouse.move(box['x']+65,max(0,box['y'])+5)
+    expect(scroller).to_have_js_property('scrollTop',0)
+    drop(field.locator(':scope > ul > li').first)
+    assert rows() == tasks[-1:]+tasks[:-1]
+    expect(checks.first).to_have_attribute('aria-checked','true')
+
+    grab(checks.first)
+    box = scroller.bounding_box()
+    page.mouse.move(box['x']+65,min(960,box['y']+box['height'])-5)
+    scroller.evaluate('''node=>new Promise((resolve,reject)=>{
+        const until=performance.now()+5000;
+        const atEnd=()=>{
+            if(node.scrollHeight-node.clientHeight-node.scrollTop<2)resolve();
+            else if(performance.now()>until)reject(new Error('Drag did not scroll to the bottom'));
+            else requestAnimationFrame(atEnd);
+        };
+        atEnd();
+    })''')
+    drop(field.locator(':scope > ul > li').last,after=True)
+    assert rows() == tasks
+
+    mixed = 'Intro text\n\n## Heading\n\n> Quoted text\n\n5. First\n6. Second\n\n- [x] **Solo**\n  - [ ] Child'
+    fill_field(field,mixed)
+    original = field.evaluate('node=>node.imRich.view.state.doc.toJSON()')
+    solo = field.locator('li[data-checked="true"] > .im-md-check')
+    grab(solo)
+    drop(field.get_by_role('heading',name='Heading'))
+    expect(field.locator(':scope > ul + h2')).to_have_text('Heading')
+    expect(solo.locator('..').locator('strong')).to_have_text('Solo')
+    expect(solo.locator('..').locator('li')).to_contain_text('Child')
+    field.press('Control+z')
+    assert field.evaluate('node=>node.imRich.view.state.doc.toJSON()') == original
+
+    grab(solo)
+    drop(field.locator('ol li').nth(1))
+    expect(field.locator('ol')).to_have_count(2)
+    expect(field.locator('ol').first).to_have_attribute('start','5')
+    expect(field.locator('ol').last).to_have_attribute('start','6')
+    expect(field.locator('ol + ul + ol')).to_contain_text('Second')
+    field.press('Control+z')
+    assert field.evaluate('node=>node.imRich.view.state.doc.toJSON()') == original
+
+    grab(solo)
+    drop(field.locator('blockquote p'),after=True)
+    expect(field.locator('blockquote > ul > li > .im-md-check').first).to_have_attribute('aria-checked','true')
+
+    wrapped = ' '.join(f'Word{i:02d}' for i in range(65))
+    fill_field(field,wrapped+'\n\n- [x] Move this')
+    grab(field.get_by_role('checkbox'))
+    drop(field.locator(':scope > p').first,after=True,line=wrapped)
+    before = field.locator(':scope > p').first.text_content()
+    after = field.locator(':scope > ul + p').text_content()
+    assert before and after and before+after == wrapped, [before,after]
+
+    fill_field(field,'Line A\nLine B\nLine C\n\n- [x] Move this')
+    grab(field.get_by_role('checkbox'))
+    drop(field.locator(':scope > p').first,line='Line B')
+    expect(field.locator(':scope > p').first).to_have_text('Line A')
+    expect(field.locator(':scope > ul + p')).to_contain_text('Line B')
+    expect(field.locator(':scope > ul + p')).to_contain_text('Line C')
+    expect(field.locator(':scope > ul .im-md-check')).to_have_attribute('aria-checked','true')
 
 
 def run(browser, path, width):
@@ -140,6 +255,8 @@ def run(browser, path, width):
     if not phone:
         capture.press('Control+c')
         page.wait_for_function('(value)=>navigator.clipboard.readText().then(text=>text===value)', arg=TASKS)
+        drag_across_document(page,capture,False)
+        expect(editor.locator('.card' if mosaic else '[data-message-id]')).to_have_count(1)
     fill_field(capture,'')
 
     if mosaic:
@@ -179,6 +296,7 @@ def run(browser, path, width):
     expect(field.locator('strong')).to_have_text('bag')
     if not phone:
         reorder(page,field)
+        drag_across_document(page,field,mosaic)
         saved = field.evaluate('node=>node.value')
         editor.get_by_role('button', name='Close' if mosaic else 'Save changes', exact=True).click()
         page.wait_for_function('text=>notes.a.content.text.includes(text)',arg=saved)
@@ -186,7 +304,7 @@ def run(browser, path, width):
     else:
         expect(field.locator('[data-task-grip]')).to_have_count(0)
     assert not errors, errors
-    print(f'PASS {path} {width}px: task Markdown clipboard, cut/undo and paste, desktop grip, reorder and touch isolation.',flush=True)
+    print(f'PASS {path} {width}px: task Markdown clipboard, cut/undo and paste, both scroll directions, cross-block drops and touch isolation.',flush=True)
     context.close()
 
 

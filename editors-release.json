@@ -1,9 +1,9 @@
 {
   "format": 3,
-  "im_version": "4.4.52",
-  "mosaic_version": "1.5.65",
+  "im_version": "4.4.53",
+  "mosaic_version": "1.5.66",
   "shared_core_sha256": "def31902d6875b626cd5099dd4a27a51aa1a9367e9ad0c13bae6aeb9cbcd2853",
-  "shared_ui_sha256": "6800984e9e333523a42f1d8011040a156b15a1390ab2099ea0cb0fa126697bf4",
+  "shared_ui_sha256": "85472742b502cf16260d80c97ad6e5ee8f4f3b87cd6d45c7d26029ce9c87375d",
   "im_manifest": "im-style-editor-next.ext.json",
   "mosaic_manifest": "mosaic.ext.json"
 }
