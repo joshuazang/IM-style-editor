@@ -136,6 +136,72 @@ def check_long_card(page, e, mobile):
     expect(dialog).not_to_be_visible()
 
 
+def check_grouped_spoilers(page, e, app, mobile):
+    im = app == 'next'
+    page.evaluate('([note,app,mobile])=>{notes.group={...note,uuid:"group"};openEditor("group","/"+app+"/index.html",mobile)}',
+                  [scope['fixture'](0)['note'],app,mobile])
+    field = e.get_by_role('textbox',name='Message' if im else 'Take a note',exact=True)
+    source = '||First **section**||\n\n\n||第二段||\n||Third||\n\nPlain separator.\n\n||Separate||\n\n---\n\n||After divider||'
+    expected = ['First section','第二段','Third']
+    fill_field(field,source)
+    e.get_by_role('button',name='Send message' if im else 'Send',exact=True).click()
+    expect(field).to_have_js_property('value','')
+    display = e.locator('.message-body' if im else '.card-body').first
+    covers = display.locator('.im-spoiler')
+    expect(covers).to_have_count(5)
+    restored = display.locator('.im-spoiler[data-revealed]')
+    saved = page.evaluate('notes.group.content.text')
+    if im:
+        middle = covers.nth(1)
+        (middle.tap if mobile else middle.click)()
+        expect(restored).to_have_text(expected)
+        expect(display.get_by_role('button',name='Reveal spoiler')).to_have_count(2)
+        covers.nth(3).press('Enter')
+        expect(restored).to_have_text(expected+['Separate'])
+        expect(display.get_by_role('button',name='Reveal spoiler')).to_have_text('After divider')
+        e.locator('.message-wrap').click(button='right')
+        e.get_by_role('menuitem',name='Edit',exact=True).click()
+    else:
+        (covers.nth(1).tap if mobile else covers.nth(1).click)()
+    field = e.get_by_role('textbox',name='Edit message' if im else 'Card body',exact=True)
+    expect(field).to_be_editable()
+    revealed = field.locator('.im-spoiler-edit[data-revealed]')
+    expect(revealed).to_have_count(0)
+    last_in_group = field.locator('.im-spoiler-edit').nth(2)
+    (last_in_group.tap if mobile else last_in_group.click)(position={'x':8,'y':10})
+    expect(revealed).to_have_text(expected)
+    field.press('Control+Home')
+    expect(revealed).to_have_text(expected)
+    e.get_by_role('button',name='Save changes' if im else 'Close',exact=True).click()
+    expect(field).not_to_be_visible()
+    if not im:
+        expect(restored).to_have_count(0)
+        covers.nth(1).click()
+        expect(revealed).to_have_text(expected)
+        e.get_by_role('button',name='Close',exact=True).click()
+        expect(field).not_to_be_visible()
+        expect(restored).to_have_count(0)
+    assert page.evaluate('notes.group.content.text') == saved
+    if not im and not mobile:
+        # Part of this single group is outside both the Board preview and the
+        # abbreviated document used while a long Card View opens.
+        parts = [f'Hidden paragraph {i:03d}' for i in range(110)]
+        capture = e.get_by_role('textbox',name='Take a note',exact=True)
+        fill_field(capture,'\n\n'.join(f'||{part}||' for part in parts))
+        e.get_by_role('button',name='Send',exact=True).click()
+        expect(capture).to_have_js_property('value','')
+        record = scope['parse'](page.evaluate('notes.group.content.text'))['messages'][-1]
+        clipped = e.locator(f'.card[data-id="{record["id"]}"] .im-spoiler')
+        expect(clipped.first).to_be_visible()
+        assert clipped.count()<len(parts)
+        clipped.first.click()
+        field.locator('.im-spoiler-edit').first.click(position={'x':8,'y':10})
+        expect(revealed).to_have_text(parts)
+        e.get_by_role('button',name='Close',exact=True).click()
+        expect(field).not_to_be_visible()
+        expect(e.locator(f'.card[data-id="{record["id"]}"] .im-spoiler[data-revealed]')).to_have_count(0)
+
+
 try:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(**chromium_options())
@@ -217,9 +283,10 @@ try:
                 expect(e.locator('.message-body .im-spoiler,.card-body .im-spoiler')).to_have_count(1)
                 if not im:
                     check_long_card(page, e, mobile)
+                check_grouped_spoilers(page,e,app,mobile)
                 assert not errors, errors
                 context.close()
-                print(f'PASS {width}px {app}: masked Markdown, tap/keyboard reveal, live typing and formatting, save and cross-editor reopening', flush=True)
+                print(f'PASS {width}px {app}: masked Markdown, grouped tap/keyboard reveal, live typing and formatting, save and cross-editor reopening', flush=True)
         browser.close()
 finally:
     server.shutdown()

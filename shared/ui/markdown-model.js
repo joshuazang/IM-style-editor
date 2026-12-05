@@ -331,10 +331,36 @@ const imMarkdown=(()=>{
     if(start.pos===undefined||end.pos===undefined)return;
     copyTaskText(event,taskClipboardText(doc,start.pos,end.pos));
   }
+  function spoilerGroup(doc,position){
+    let group=null,found=null;
+    const separate=()=>{
+      if(group&&position>=group.from&&position<group.to)found=group;
+      group=null;
+    };
+    doc.descendants((block,pos,parent)=>{
+      if(found)return false;
+      if(block.type===schema.nodes.horizontal_rule){separate();return false;}
+      if(!block.isTextblock)return;
+      const cell=parent?.type===schema.nodes.table_cell||parent?.type===schema.nodes.table_header;
+      if(cell)separate();
+      block.forEach((child,offset)=>{
+        if(found)return;
+        if(spoilerMark.isInSet(child.marks)){
+          const from=pos+1+offset;
+          if(!group)group={from,to:from};
+          group.to=from+child.nodeSize;
+        }else if(child.isText&&child.text.trim())separate();
+      });
+      if(cell)separate();
+      return false;
+    });
+    if(!found)separate();
+    return found;
+  }
   function render(target,doc,onCheck,{revealSpoilers=true,spoilerReveals,search=''}={}){
     let checkbox=0;const document=target.ownerDocument;
     const matches=search?imSearchDocumentSpans(doc,search):[];
-    let matchIndex=0;
+    let matchIndex=0,spoilers;
     function textDOM(text,pos){
       while(matches[matchIndex]?.to<=pos)matchIndex++;
       const end=pos+text.length;
@@ -362,11 +388,17 @@ const imMarkdown=(()=>{
       function reveal(event){
         if(cover.closest('.selection-mode,[data-selecting="true"]'))return;
         event.preventDefault();event.stopPropagation();
-        spoilerReveals?.set(from,spoiler.to);
-        show();
+        const group=spoilerGroup(doc,from)??{from,to:spoiler.to};
+        for(const [start,part] of spoilers){
+          if(start<group.from||part.to>group.to)continue;
+          spoilerReveals?.set(start,part.to);
+          part.show();
+        }
       }
       function key(event){if(event.key==='Enter'||event.key===' ')reveal(event);}
       cover.addEventListener('click',reveal);cover.addEventListener('keydown',key);
+      spoiler.show=show;
+      (spoilers??=new Map()).set(from,spoiler);
       if(spoilerReveals)spoiler.restore=()=>{if(spoilerReveals.get(from)===spoiler.to)show();};
       return spoiler;
     }
@@ -406,5 +438,5 @@ const imMarkdown=(()=>{
     for(let index=0;index<node.childCount;index++)if(documentHasText(node.child(index)))return true;
     return false;
   }
-  return {schema,parse,serialize,taskClipboardText,copyTaskText,preview,message,snippet,bounded,toggleCheck,render,documentHasText,hasText:text=>documentHasText(parse(text)),cacheStats:()=>({documents:cache.size,characters:cachedCharacters})};
+  return {schema,parse,serialize,taskClipboardText,copyTaskText,preview,message,snippet,bounded,toggleCheck,spoilerGroup,render,documentHasText,hasText:text=>documentHasText(parse(text)),cacheStats:()=>({documents:cache.size,characters:cachedCharacters})};
 })();

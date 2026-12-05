@@ -39,7 +39,7 @@ const imRichField=(()=>{
     const reorder=imTaskDrag(dom,()=>view,listPositions,()=>disabled||readOnly||plain?null:context);
     let preferSelectionExtent=false;
     let revealedSpoiler=null;
-    const spoilerReveals=options.spoilerReveals, persistentSpoilers=new Set();
+    const spoilerReveals=options.spoilerReveals??new Map(), persistentSpoilers=new Set();
     function revealSpoiler(next=null){
       if(next===revealedSpoiler)return;
       if(!persistentSpoilers.has(revealedSpoiler))revealedSpoiler?.removeAttribute('data-revealed');
@@ -50,14 +50,18 @@ const imRichField=(()=>{
       return [view.posAtDOM(span,0),view.posAtDOM(span,span.childNodes.length)];
     }
     function keepSpoiler(span){
-      if(!spoilerReveals){revealSpoiler(span);return;}
       const [from,to]=spoilerBounds(span);
-      spoilerReveals.set(from,to);
-      persistentSpoilers.add(span);
-      span.setAttribute('data-revealed','');
+      const group=imMarkdown.spoilerGroup(view.state.doc,from)??{from,to};
+      for(const part of dom.querySelectorAll('.im-spoiler-edit')){
+        const [start,end]=spoilerBounds(part);
+        if(start<group.from||end>group.to)continue;
+        spoilerReveals.set(start,end);
+        persistentSpoilers.add(part);
+        part.setAttribute('data-revealed','');
+      }
     }
     function restoreSpoilers(prune=false){
-      if(!spoilerReveals||!spoilerReveals.size&&!persistentSpoilers.size)return;
+      if(!spoilerReveals.size&&!persistentSpoilers.size)return;
       const found=new Set(),previewEnd=readOnly?TextSelection.atEnd(view.state.doc).from:null;
       persistentSpoilers.clear();
       for(const span of dom.querySelectorAll('.im-spoiler-edit')){
@@ -222,7 +226,7 @@ const imRichField=(()=>{
         const before=view.state.doc,result=view.state.applyTransaction(transaction);
         preferSelectionExtent=!!options.preferLineBreakSelectionExtent&&transaction.getMeta('im-line-break')===true;
         try{view.updateState(result.state);}finally{preferSelectionExtent=false;}
-        if(spoilerReveals&&before!==result.state.doc)mapSpoilerReveals(result.transactions);
+        if(spoilerReveals.size&&before!==result.state.doc)mapSpoilerReveals(result.transactions);
         refresh();
         if(!before.eq(result.state.doc)){
           source=transaction.getMeta('im-paste-source')??null;
@@ -306,7 +310,11 @@ const imRichField=(()=>{
     function setValue(value,reset=false){
       value=String(value??'').replace(/\r\n?/g,'\n');if(!reset&&value===source)return;
       source=value;const parsed=parseValue(value);
-      if(reset||!parsed.eq(view.state.doc)){view.updateState(newState(parsed));restoreSpoilers();}refresh();
+      if(reset||!parsed.eq(view.state.doc)){
+        if(!options.spoilerReveals)spoilerReveals.clear();
+        revealSpoiler();
+        view.updateState(newState(parsed));restoreSpoilers();
+      }refresh();
     }
     function completePreview(doc,value,atEnd){
       const selection=atEnd?TextSelection.atEnd(doc):Selection.fromJSON(doc,view.state.selection.toJSON());
