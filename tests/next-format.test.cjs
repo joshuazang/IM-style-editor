@@ -105,12 +105,26 @@ const secondEdit=timed.editMessage(firstEdit,'Latest edit');
 const savedEdit=timed.portable([secondEdit],{});
 assert.equal(secondEdit.lastEditedAt,'2026-11-25T21:43Z');
 assert.equal(secondEdit.createdAt,current.createdAt);
-assert.equal((savedEdit.match(/"lastEditedAt"/g)||[]).length,1);
+assert.deepEqual(savedEdit.match(/^edited.*$/gm),['edited: 2026-11-25T21:43Z']);
+assert.doesNotMatch(savedEdit,/lastEditedAt/);
 assert.ok(!savedEdit.includes(firstEdit.lastEditedAt));
+assert.deepEqual(copy(timed.inspect(savedEdit).messages[0]),copy(secondEdit));
+const oldDuplicate=savedEdit.replace('edited: 2026-11-25T21:43Z','edited')
+ .replace('extra-metadata: {"custom":{"keep":"exact"}}',
+  'extra-metadata: {"custom":{"keep":"exact"},"lastEditedAt":"2026-11-25T21:43Z"}');
+const oldNote={content:{text:oldDuplicate}};
+const oldRecords=timed.readMessages(oldNote);
+assert.deepEqual(copy(oldRecords),[copy(secondEdit)]);
+assert.equal(oldNote.content.text,oldDuplicate);
+timed.write(oldNote,oldRecords,{});
+assert.equal(oldNote.content.text,savedEdit);
+const loneEdit=timed.portable([timed.editMessage(plainMessage,'Updated')],{});
+assert.match(loneEdit,/\nedited: 2026-11-25T21:43Z\n@@IM:CONTENT\n/);
+assert.doesNotMatch(loneEdit,/extra-metadata:/);
 const titled=timed.editMessage(plainMessage,plainMessage.text,'New title');
 assert.equal(titled.lastEditedAt,secondEdit.lastEditedAt);assert.equal(titled.edited,undefined);
 assert.equal(timed.inspect(timed.portable([titled],{})).messages[0].edited,undefined);
-console.log('PASS: malformed structure still blocks saving; unchanged edits preserve status and genuine edits reset copy/export');
+console.log('PASS: compact edit timestamps, lazy rewrite of old duplicates, unchanged title/status semantics, and exact edit round trips');
 
 // The clipboard protocol is shared; no format-2 note reader is added to the new plugin.
 const transferSource=fs.readFileSync('src/message-transfer.js','utf8');

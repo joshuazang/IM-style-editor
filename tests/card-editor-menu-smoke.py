@@ -8,7 +8,9 @@ ROOT=Path(__file__).resolve().parents[1]
 scope={'__file__':str(ROOT/'tests/mosaic-browser.py')}
 exec((ROOT/'tests/mosaic-browser.py').read_text().split('server=http.server.ThreadingHTTPServer',1)[0],scope)
 fixture,parse=scope['fixture'],scope['parse'];data=fixture()
-data['note']['content']['text']=data['note']['content']['text'].replace('\nedited\n','\nedited: 2026-11-07T21:42:53.123Z\n',1)
+data['note']['content']['text']=data['note']['content']['text'].replace(
+ 'extra-metadata: {"custom":{"keep":true}}',
+ 'extra-metadata: {"custom":{"keep":true},"lastEditedAt":"2026-11-07T21:42:53.123Z"}',1)
 class Handler(http.server.SimpleHTTPRequestHandler):
  def log_message(self,*args):pass
  def end_headers(self):self.send_header('Access-Control-Allow-Origin','*');super().end_headers()
@@ -41,7 +43,8 @@ try:
    assert dialog.locator('.editor-tags,.editor-tag,.new-tag').count()==0
    assert dialog.get_by_role('textbox',name='New label',exact=True).count()==0
    expect(dialog.get_by_role('button',name='Background options',exact=True)).to_be_visible()
-   body=e.get_by_role('textbox',name='Card body',exact=True);expect(body).to_be_focused()
+   body=e.get_by_role('textbox',name='Card body',exact=True)
+   expect(body).not_to_be_focused()  # Search results open for reading.
    created=dialog.locator('.card-created-tooltip');last_edited=dialog.locator('.card-last-edited-time')
    expect(last_edited).to_have_text('Edited 2026-11-07 9:42 PM');expect(last_edited).to_be_visible()
    expect(created).to_be_hidden()
@@ -61,10 +64,11 @@ try:
    page.evaluate('holdAck=true');e.get_by_role('button',name='Close',exact=True).click();expect(dialog).to_be_visible()
    fill_field(body,'New typing during acknowledgment');page.evaluate('holdAck=false;releaseAcks()');expect(body).to_have_js_property('value','New typing during acknowledgment')
    expect(dialog).to_be_visible();e.get_by_role('button',name='Close',exact=True).click();expect(dialog).not_to_be_visible()
-   saved=parse(page.evaluate('notes.a.content.text'));first=saved['messages'][0]
+   saved_text=page.evaluate('notes.a.content.text');saved=parse(saved_text);first=saved['messages'][0]
    assert first['text'].endswith('New typing during acknowledgment') and first['edited'] and not first.get('copied') and not first.get('exported')
    assert first['createdAt']==data['messages'][0]['createdAt'] and 'editedAt' not in first
    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z',first['lastEditedAt'])
+   assert f"\nedited: {first['lastEditedAt']}\n" in saved_text and '"lastEditedAt"' not in saved_text
    fill_search(e,'New typing during acknowledgment')
    # No-op Close never changes text or starts another save.
    before=page.evaluate('notes.a.content.text');count=page.evaluate('saves.length');card.click();e.get_by_role('button',name='Close',exact=True).click()
@@ -75,7 +79,7 @@ try:
    fill_search(e,'Thought 2');card=e.locator('[data-id="'+data['messages'][2]['id']+'"]');card.click(button='right')
    menu=e.locator('#menu');expect(menu.locator('.ui-tag-panel')).to_be_visible();expect(menu.locator('.ui-action-panel')).to_be_visible()
    assert menu.get_by_role('menuitem',name='Copy',exact=True).evaluate('n=>getComputedStyle(n).fontWeight')=='500'
-   assert menu.get_by_role('menuitem').all_text_contents()==['Edit','Reply','Pin','Copy','Select','Delete']
+   assert menu.get_by_role('menuitem').all_text_contents()==['Edit','Reply','Pin','Copy','Duplicate','Select','Delete']
    assert menu.get_by_role('button',name='Add label',exact=True).count()==0
    positions=menu.locator('.ui-tag-choice').evaluate_all('nodes=>nodes.map(n=>({x:Math.round(n.getBoundingClientRect().left),y:Math.round(n.getBoundingClientRect().top)}))')
    assert len(set(point['x'] for point in positions))>1 and len(set(point['y'] for point in positions))<=2,positions
@@ -108,7 +112,7 @@ try:
    im.locator('.message-wrap').last.click(button='right');imenu=im.locator('.context-menu')
    expect(imenu.locator('.ui-tag-panel')).to_be_visible();expect(imenu.locator('.ui-action-panel')).to_be_visible()
    assert imenu.get_by_role('menuitem',name='Copy',exact=True).evaluate('n=>getComputedStyle(n).fontWeight')=='500'
-   assert imenu.get_by_role('menuitem').all_text_contents()==['Edit','Reply','Pin','Copy','Select','Delete']
+   assert imenu.get_by_role('menuitem').all_text_contents()==['Edit','Reply','Pin','Copy','Duplicate','Select','Delete']
    assert imenu.get_by_role('button',name='Add label',exact=True).count()==0
    positions=imenu.locator('.ui-tag-choice').evaluate_all('nodes=>nodes.map(n=>({x:Math.round(n.getBoundingClientRect().left),y:Math.round(n.getBoundingClientRect().top)}))')
    assert len(set(point['x'] for point in positions))>1 and len(set(point['y'] for point in positions))<=2,positions
@@ -134,8 +138,9 @@ try:
     fill_field(im.get_by_role('textbox',name='Edit message',exact=True),'Changed in IM')
     im.get_by_role('button',name='Save changes',exact=True).click()
     page.wait_for_function('notes.a.content.text.includes("Changed in IM")')
-    saved_im=parse(page.evaluate('notes.a.content.text'))['messages'][-1]
+    saved_text=page.evaluate('notes.a.content.text');saved_im=parse(saved_text)['messages'][-1]
     assert saved_im['id']==last_id and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z',saved_im['lastEditedAt'])
+    assert f"\nedited: {saved_im['lastEditedAt']}\n" in saved_text and '"lastEditedAt"' not in saved_text
     expect(im.get_by_text(re.compile(r'^Edited \d{4}-'))).to_have_count(0)
     page.evaluate('openEditor("a","/mosaic/index.html",false)')
     fill_search(e,'Changed in IM');e.locator(f'[data-id="{last_id}"]').click()

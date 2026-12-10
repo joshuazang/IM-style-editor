@@ -164,15 +164,22 @@ const imFormat = (() => {
   const valueText = value => typeof value === 'string' && /^[A-Za-z0-9_.:+-]+$/.test(value) && !/^(?:true|false|null|[-+]?\d)/.test(value) ? value : JSON.stringify(value);
   function fields(record, mapping, extrasName) {
     const lines = [], extras = Object.create(null);
+    const isBubble = extrasName === 'extra-metadata';
+    const editStamp = isBubble && record.edited ? editDate(record.lastEditedAt) : undefined;
+    // Older format-3 readers already accept an ISO timestamp on the edited line.
+    const inlineEdit = editStamp && !/[^0-9TZz.:+-]/.test(editStamp) ? editStamp : undefined;
     for (const [key, label] of Object.entries(mapping)) if (Object.hasOwn(record, key)) {
       // IDs and timestamps are readable bare tokens; string parsing is field-aware.
       const value = record[key];
-      if(extrasName==='extra-metadata' && statuses.includes(key)){lines.push(label);continue;}
-      if (extrasName === 'extra-metadata' && key === 'reactions' && value.length === 0) continue;
-      if (extrasName === 'extra-metadata' && key === 'title') {lines.push('title: '+JSON.stringify(value).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'));continue;}
+      if (isBubble && statuses.includes(key)) {lines.push(key === 'edited' && inlineEdit ? `edited: ${inlineEdit}` : label);continue;}
+      if (isBubble && key === 'reactions' && value.length === 0) continue;
+      if (isBubble && key === 'title') {lines.push('title: '+JSON.stringify(value).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'));continue;}
       lines.push(label + ': ' + (typeof value === 'string' && ['id','createdAt'].includes(key) && /^[A-Za-z0-9_.:+-]+$/.test(value) ? value : valueText(value)));
     }
-    for (const [key, value] of Object.entries(record)) if (!Object.hasOwn(mapping, key) && !(extrasName === 'extra-metadata' && key === 'text')) extras[key] = value;
+    for (const [key, value] of Object.entries(record)) {
+      if (Object.hasOwn(mapping, key) || (isBubble && key === 'text') || (inlineEdit && key === 'lastEditedAt')) continue;
+      extras[key] = value;
+    }
     if (Object.keys(extras).length) lines.push(extrasName + ': ' + JSON.stringify(extras));
     return lines;
   }
