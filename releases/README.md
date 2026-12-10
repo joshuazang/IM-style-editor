@@ -11,6 +11,7 @@ file contents: their original bytes are retained.
 
 ## IM
 
+- [4.4.56](im/4.4.56/)
 - [4.4.55](im/4.4.55/)
 - [4.4.54](im/4.4.54/)
 - [4.4.53](im/4.4.53/)
@@ -108,6 +109,7 @@ file contents: their original bytes are retained.
 
 ## Mosaic
 
+- [1.5.69](mosaic/1.5.69/)
 - [1.5.68](mosaic/1.5.68/)
 - [1.5.67](mosaic/1.5.67/)
 - [1.5.66](mosaic/1.5.66/)

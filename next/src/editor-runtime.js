@@ -247,15 +247,7 @@ function ImEditor() {
         return
       }
       const currentDraft = imFormat.readDraft(note);
-      const message = {
-        id: Sf(),
-        text,
-        createdAt: new Date().toISOString(),
-        reactions: tagFilter && tagFilter !== imUntagged ? [tagFilter] : [],
-        ...(sentReply ? {
-          replyTo: sentReply
-        } : {})
-      };
+      const message = imFormat.createMessage(text,tagFilter && tagFilter !== imUntagged ? [tagFilter] : [],sentReply);
       sending.current.set(note.uuid, {
         text,
         id: message.id,
@@ -1583,6 +1575,14 @@ function ImEditor() {
             const message = noteMessages.find(message => message.id === messageMenu.messageId);
             if (message) transfer.copyMessage(message);
             setMessageMenu(null)
+          }],
+          ["Duplicate", "copy", () => {
+            setMessageMenu(null);
+            const note = noteRef.current;
+            if (!sessions.canWrite(note)) return;
+            const records = readNoteMessages(note), source = records.find(message => message.id === messageMenu.messageId);
+            if (source) saveMessages([...records, imFormat.createMessage(source.text)], readEditorSettings(note),
+              workingDraft(note))?.catch(() => {});
           }],
           [selectedIds.has(messageMenu.messageId) ? "Unselect" : "Select", "select", () =>
             toggleMessageSelection(messageMenu.messageId)

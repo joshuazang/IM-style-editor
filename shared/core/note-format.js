@@ -12,6 +12,9 @@ const imFormat = (() => {
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   const newMessage = text => ({ id: newId(), text, reactions: [] });
+  function createMessage(text,reactions=[],replyTo=null) {
+    return {id:newId(),text,reactions,createdAt:new Date().toISOString(),...(replyTo?{replyTo}:{})};
+  }
   const validTrashDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
   function trashDate(date = new Date()) {
@@ -462,5 +465,5 @@ const imFormat = (() => {
   }
   const recover=()=>null;
   const restore=()=>{throw new Error('Damaged format 3 records require manual repair');};
-  return {validateReply,title,withTitle,mergeText,mergeContent,readReply,normalizeMessage,encodeMessage,uniqueSourceRefs,sourceRefs,isImported,editMessage,readDraft,newId,validId,validateMessages,serialize,portable,inspect,fromPlainText,readMessages,readTrash,readSettings,isCurrent,write,writeTrash,recover,restore};
+  return {validateReply,title,withTitle,mergeText,mergeContent,readReply,normalizeMessage,encodeMessage,uniqueSourceRefs,sourceRefs,isImported,editMessage,readDraft,newId,createMessage,validId,validateMessages,serialize,portable,inspect,fromPlainText,readMessages,readTrash,readSettings,isCurrent,write,writeTrash,recover,restore};
 })();

@@ -120,13 +120,23 @@ function mark(s, records, flag) {
   transferMarks.set(uuid, intents);
   return active?.note.uuid === uuid ? applyTransferMarks(active) : Promise.resolve();
 }
-async function copyRecords(s, records) {
+async function copyRecords(s, records, withTimestamps = false) {
   if (!records.length) return;
-  const text = records.map(m => m.text).join('\n\n');
+  const text = imCopyRecordText(records,withTimestamps);
   if (await imWriteClipboard(text)) {
     notify('Copied to clipboard.');
     await mark(s, records, 'copied');
   } else manualCopyDialog(s, records, text, 'copied');
+}
+function chooseSelectedCopy(s, records) {
+  if (active !== s || !records.length) return;
+  const d = openModal('copy-format', 'Copy selected');
+  d.root.append(imCopyChoices(withTimestamps => {
+    if (active !== s || modalState !== d) return;
+    closeModal(true);
+    safeRun(() => copyRecords(s, records, withTimestamps));
+  }, () => closeModal()));
+  d.root.querySelector('.ui-copy-choices button').focus();
 }
 async function exportRecords(s, records) {
   if (!records.length) {

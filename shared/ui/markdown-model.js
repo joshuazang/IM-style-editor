@@ -438,5 +438,22 @@ const imMarkdown=(()=>{
     for(let index=0;index<node.childCount;index++)if(documentHasText(node.child(index)))return true;
     return false;
   }
-  return {schema,parse,serialize,taskClipboardText,copyTaskText,preview,message,snippet,bounded,toggleCheck,spoilerGroup,render,documentHasText,hasText:text=>documentHasText(parse(text)),cacheStats:()=>({documents:cache.size,characters:cachedCharacters})};
+  function wordCount(text){
+    let count=0;
+    const remaining=text.replace(/\p{Script=Han}/gu,()=>{count++;return ' ';});
+    const words=/\p{N}+(?:[.,]\p{N}+)+|[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’\u2010\u2011-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu;
+    while(words.exec(remaining))count++;
+    return count;
+  }
+  const wordCounts=new WeakMap();
+  function documentWordCount(node){
+    const cached=wordCounts.get(node);
+    if(cached!==undefined)return cached;
+    let count=0;
+    if(node.isTextblock)count=wordCount(node.textBetween(0,node.content.size,'','\n'));
+    else node.forEach(child=>{count+=documentWordCount(child);});
+    wordCounts.set(node,count);
+    return count;
+  }
+  return {schema,parse,serialize,taskClipboardText,copyTaskText,preview,message,snippet,bounded,toggleCheck,spoilerGroup,render,documentHasText,wordCount,documentWordCount,hasText:text=>documentHasText(parse(text)),cacheStats:()=>({documents:cache.size,characters:cachedCharacters})};
 })();

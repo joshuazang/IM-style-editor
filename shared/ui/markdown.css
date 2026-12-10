@@ -5,13 +5,13 @@
 .im-rich-main>.im-rich-input{flex:1;min-height:46px;padding:10px 0;max-height:180px;overflow-y:auto}
 /* Keep composer text stable when a scrollbar appears or CJK punctuation wraps. */
 :is(#append-text,#capture-input).im-rich-input{scrollbar-gutter:stable}
-:is(#append-text,#capture-input) [data-cjk-wrap]{line-break:anywhere;text-spacing-trim:space-all}
+.im-rich-input [data-cjk-wrap]{line-break:anywhere;text-spacing-trim:space-all}
 :is(#append-text,#capture-input) blockquote{width:auto}
 .im-rich-input[aria-disabled=true]{cursor:default;opacity:.65}
 .im-rich-input[data-empty=true]:not(:focus):before{content:attr(data-placeholder);position:absolute;top:10px;left:0;color:var(--muted,#737b77);pointer-events:none}
 .im-rich-input p,.im-rich-display p{margin:0;min-height:1lh;white-space:pre-wrap}
 .im-rich-input p+p,.im-rich-display p+p{margin-top:var(--paragraph-gap,1em)}
-.im-rich-input hr,.im-rich-display hr{border:0;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent);margin:1.25em 0;height:0}
+.im-rich-input hr,.im-rich-display hr{border:0;border-top:2px solid color-mix(in srgb,currentColor 25%,transparent);margin:1.25em 0;height:0}
 .im-md-table-wrap{max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;margin:1em 0}
 .im-md-table-wrap table{width:100%;table-layout:fixed;border-collapse:collapse;font:inherit;color:inherit;white-space:normal}
 .im-md-table-wrap :is(th,td){position:relative;padding:8px 10px;border:0;border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent);vertical-align:top;text-align:left;overflow-wrap:anywhere}

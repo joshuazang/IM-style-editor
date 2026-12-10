@@ -86,28 +86,44 @@ function imUseTransfer({ noteRef, messages, settings, save, clearFilters, select
         error: 'The host has not confirmed saving. Keep this note open, close this window, and use Retry save above. Your clipboard and the existing messages have not been replaced.' }));
     }
   };
-  const copyRecords=async records=>{
+  const copyRecords=async (records,withTimestamps=false)=>{
     const uuid=noteRef.current?.uuid;if(!uuid||!records.length)return;
-    const text=records.map(message=>message.text).join('\n\n');
+    const ticket=++request.current;
+    const text=imCopyRecordText(records,withTimestamps);
     const copied=await imWriteClipboard(text);
-    if(noteRef.current?.uuid!==uuid)return;
+    if(noteRef.current?.uuid!==uuid||ticket!==request.current)return;
     if(copied){mark(records,'copied',uuid);setNotice('Copied')}
     else setDialog({kind:'copy',text,uuid,records});
   };
   const copyMessage=message=>copyRecords([message]);
-  const copySelected=()=>copyRecords(latest.current.messages.filter(message=>latest.current.selected.has(message.id)));
+  const copySelected=()=>{
+    const uuid=noteRef.current?.uuid;
+    const records=latest.current.messages.filter(message=>latest.current.selected.has(message.id));
+    if(!uuid||!records.length)return;
+    request.current++;
+    setDialog({kind:'copy-format',uuid,records});
+  };
+  const chooseCopy=withTimestamps=>{
+    if(dialog?.kind!=='copy-format'||noteRef.current?.uuid!==dialog.uuid)return;
+    setDialog(null);
+    return copyRecords(dialog.records,withTimestamps);
+  };
   const manualCopied=()=>{if(dialog){mark(dialog.records||[],dialog.kind==='export'?'exported':'copied',dialog.uuid);setNotice(dialog.replyExport?'Copied. Open another note and choose Import from clipboard.':dialog.kind==='export'?'Exported to clipboard':'Copied')}};
-  return { dialog, notice, exportSelected, exportReply, copyMessage, copySelected, manualCopied, openImport, openClearClipboard, clearClipboard, close, apply, dismissNotice: () => setNotice(''), notify:setNotice,
+  return { dialog, notice, exportSelected, exportReply, copyMessage, copySelected, chooseCopy, manualCopied, openImport, openClearClipboard, clearClipboard, close, apply, dismissNotice: () => setNotice(''), notify:setNotice,
     edit: text => { request.current++; setDialog(current => ({ ...current, text, reading: false, error: '' })); } };
 }
 function ImTransferDialog({ transfer }) {
   const { dialog } = transfer;
-  const box = dt.useRef(null), previouslyFocused = dt.useRef(null);
-  dt.useEffect(() => {
-    previouslyFocused.current = document.activeElement;
-    box.current?.querySelector('textarea')?.focus();
-    return () => previouslyFocused.current?.isConnected && previouslyFocused.current.focus();
-  }, []);
+  const box = dt.useRef(null),choices=dt.useRef(null);
+  const choosing=dialog.kind==='copy-format';
+  dt.useLayoutEffect(() => {
+    const previous=document.activeElement;
+    if(choosing){
+      choices.current.replaceChildren(imCopyChoices(transfer.chooseCopy,transfer.close));
+      choices.current.querySelector('button').focus();
+    }else box.current?.querySelector('textarea')?.focus();
+    return () => previous?.isConnected && previous.focus();
+  }, [dialog.kind]);
   const exported = dialog.kind !== 'import', plain = dialog.kind === 'copy';
   const parsed = exported || !dialog.text.trim() ? null : imTransfer.read(dialog.text);
   const error = dialog.error || (parsed && !parsed.ok ? parsed.error : '');
@@ -124,7 +140,10 @@ function ImTransferDialog({ transfer }) {
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }
-    }, children: [
+    }, children: choosing ? [
+      x.jsx('h2',{id:'transfer-title',children:'Copy selected'}),
+      x.jsx('div',{ref:choices})
+    ] : [
       x.jsx('h2', { id: 'transfer-title', children: plain ? 'Copy message' : exported ? 'Export messages' : 'Import from clipboard' }),
       x.jsx('p', { children: exported ? (plain?'Automatic copying was unavailable. Select and copy the message below.':'Automatic copying was unavailable. Copy all the text below; it contains the complete selected message records.') :
         'Import an exported message selection or a complete IM note. Your current messages and appearance stay in place. Imported bubbles keep their timestamps and tags and show an Imported label.' }),

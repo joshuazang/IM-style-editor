@@ -150,6 +150,11 @@ function cardMenu(message, event) {
     ] : []), ['Reply', 'reply', saved(() => replyTo(message.id))],
     [pinned ? 'Unpin' : 'Pin', pinned ? 'unpin' : 'pin', () => togglePin(s, message.id)],
     ['Copy', 'copy', saved(() => copyRecords(s, [current()]))],
+    ['Duplicate', 'copy', saved(() => {
+      if (!writable(s)) return;
+      const source = current();
+      if (source) return update(s, {messages:[...s.messages,imFormat.createMessage(source.text)]});
+    })],
     ['Select', 'select', saved(() => {
       closeModal(true);
       startSelection(message.id);

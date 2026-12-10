@@ -613,7 +613,7 @@ function renderSelection() {
   controls.setAttribute('aria-label', 'Selected cards');
   const choices = [
     ['tag', 'Add tags to selected cards', event => batchTagMenu(event)],
-    ['copy', 'Copy selected', () => safeRun(() => copyRecords(s, selectedRecords()))],
+    ['copy', 'Copy selected', () => chooseSelectedCopy(s, selectedRecords())],
     ['export', 'Export selected', () => safeRun(() => exportRecords(s, selectedRecords()))],
     ['more', 'Selection options', event => selectionMenu(event)],
     ['delete', 'Delete selected', () => deleteCards(s, new Set(s.view.selected))]

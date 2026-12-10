@@ -107,15 +107,7 @@ function submitCapture(s = active, tag = s?.view.tag) {
     revision = s.captureRevision;
   if (!captureEditor.hasText(MosaicModel.normalized(text))) return Promise.resolve();
   const tags = tag && tag !== '__untagged__' ? [tag] : [];
-  const message = {
-    id: imFormat.newId(),
-    text,
-    reactions: tags,
-    createdAt: new Date().toISOString(),
-    ...(s.reply ? {
-      replyTo: s.reply
-    } : {})
-  };
+  const message = imFormat.createMessage(text,tags,s.reply);
   s.submission = {
     id: message.id,
     text,

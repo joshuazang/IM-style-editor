@@ -245,6 +245,7 @@ dialog{max-height:calc(100dvh - 24px);border-radius:19px}
 .detail-pin[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
 .card-detail-meta{display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;gap:4px;margin-top:18px;font-size:11px;line-height:1.5;opacity:.8;text-align:right}
 .card-timestamp{position:relative}
+.card-word-count{white-space:nowrap;font-variant-numeric:tabular-nums}
 .card-created-tooltip{visibility:hidden;position:absolute;z-index:2;right:0;bottom:calc(100% + 4px);padding:5px 8px;border-radius:6px;background:#45494b;color:#fff;white-space:nowrap;pointer-events:none}
 .card-timestamp:is(:hover,:focus-visible)>.card-created-tooltip{visibility:visible}
 .card-detail-tools{display:flex;align-items:center;gap:8px;margin-top:15px}
@@ -338,7 +339,7 @@ dialog{max-height:calc(100dvh - 24px);border-radius:19px}
 /* Opened cards: one edge-aligned content scroller and a fixed action row. */
 .card-edit-dialog{width:min(720px,calc(100vw - 16px));max-width:calc(100vw - 16px)}
 .card-edit-dialog #modal-content{padding:0;overflow:hidden}
-.card-detail-scroll{position:relative;min-height:0;flex:0 1 auto;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 0 0 14px}
+.card-detail-scroll{position:relative;min-height:0;flex:0 1 auto;overflow:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 0 0 14px}
 .card-detail-heading{display:flex;align-items:flex-start;gap:8px;padding-right:8px}
 .card-detail-heading:has(.detail-title:not([hidden]),.editor-title:not([hidden])){padding-top:7px}
 .card-edit-dialog #modal-content .detail-title{flex:1;min-width:0;margin:0 0 6px}

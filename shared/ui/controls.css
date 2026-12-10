@@ -29,3 +29,7 @@
 .ui-filter-pill .ui-filter-check>svg{display:block;width:11px;height:11px;pointer-events:none}
 .ui-filter-pill button:focus-visible,.editor-shell .ui-filter-pill button:focus-visible{outline:2px solid #237313!important;outline-offset:-3px}
 @media(hover:hover) and (pointer:fine){.ui-toolbar .ui-toolbar-button:hover,.editor-shell .ui-toolbar .ui-toolbar-button:hover{background:rgba(32,32,35,.3)!important}}
+.ui-copy-choices{display:grid;gap:8px}
+.ui-copy-choices button{min-height:44px;padding:10px 14px;border:1px solid var(--line,#bac4be);border-radius:9px;background:var(--surface,#fff);color:var(--ink,#202124);text-align:start;font:inherit;cursor:pointer}
+.ui-copy-choices button:hover{background:var(--accent-soft,#e5eee6)}
+.ui-copy-choices button:focus-visible{outline:2px solid var(--focus-ring,#285b89);outline-offset:2px}

@@ -3,32 +3,33 @@ const imRichField=(()=>{
   const {schema}=imMarkdown,{EditorView,Decoration,DecorationSet}=imRichDeps.view,{EditorState,Selection,TextSelection}=imRichDeps.state;
   const C=imRichDeps.commands,K=imMarkdownCommands;let live=0;
   function plainDoc(text){const content=[];text.split(/\r\n?|\n/).forEach((part,i)=>{if(i)content.push(schema.nodes.hard_break.create());if(part)content.push(schema.text(part));});return schema.nodes.doc.create(null,schema.nodes.paragraph.create(null,content));}
-  function composerWrapping(){
+  function editorDecorations(query){
     const cjk=/[\p{Script=Han}\u3000-\u303f\uff01-\uff65]/u;
+    const needsWrap=new WeakMap(),matches=new WeakMap();
     let previousDoc, decorations;
     return ({doc})=>{
       if(doc===previousDoc)return decorations;
       const blocks=[];
       doc.descendants((node,pos)=>{
         if(!node.isTextblock)return;
-        if(cjk.test(node.textContent))blocks.push(Decoration.node(pos,pos+node.nodeSize,{'data-cjk-wrap':''}));
+        if(!needsWrap.has(node))needsWrap.set(node,cjk.test(node.textContent));
+        if(needsWrap.get(node))blocks.push(Decoration.node(pos,pos+node.nodeSize,{'data-cjk-wrap':''}));
         return false;
       });
+      if(query)for(const {from,to} of imSearchDocumentSpans(doc,query,matches))
+        blocks.push(Decoration.inline(from,to,{class:'im-search-match'}));
       previousDoc=doc;
       decorations=DecorationSet.create(doc,blocks);
       return decorations;
     };
   }
-  function searchDecorations(query){
-    const blocks=new WeakMap();
-    let previousDoc,decorations;
-    return ({doc})=>{
-      if(doc===previousDoc)return decorations;
-      previousDoc=doc;
-      decorations=DecorationSet.create(doc,imSearchDocumentSpans(doc,query,blocks).map(({from,to})=>
-        Decoration.inline(from,to,{class:'im-search-match'})));
-      return decorations;
-    };
+  function hasFormatting(content){
+    let formatted=false;
+    content.descendants(node=>{
+      if(node.marks.length||(!node.isInline&&node.type!==schema.nodes.paragraph))formatted=true;
+      return !formatted;
+    });
+    return formatted;
   }
   function create(options={}){
     const phone=navigator.userAgentData?.mobile===true||/\biPhone\b|\biPod\b|Android.*\bMobile\b|Windows Phone/i.test(navigator.userAgent);
@@ -219,8 +220,30 @@ const imRichField=(()=>{
       if(cut)v.dispatch(v.state.tr.deleteSelection().scrollIntoView().setMeta('uiEvent','cut'));
       return true;
     }
+    function insertMarkdown(v,text,{from,to},doc){
+      const state=v.state,tr=state.tr;
+      const whole=from<=TextSelection.atStart(state.doc).from&&to>=TextSelection.atEnd(state.doc).to;
+      if(whole){
+        tr.replaceWith(0,state.doc.content.size,doc.content);
+        tr.setSelection(TextSelection.atEnd(tr.doc));
+      }else{
+        const {Slice}=imRichDeps.model;
+        const content=doc.childCount===1&&doc.firstChild.type===schema.nodes.paragraph?doc.firstChild.content:doc.content;
+        if(from!==state.selection.from||to!==state.selection.to)
+          tr.setSelection(TextSelection.between(tr.doc.resolve(from),tr.doc.resolve(to)));
+        tr.replaceSelection(new Slice(content,0,0));
+      }
+      if(tr.doc.eq(doc))tr.setMeta('im-paste-source',text.replace(/\r\n?/g,'\n'));
+      v.dispatch(history.closeHistory(tr).scrollIntoView());
+      return true;
+    }
+    function replaceWithMarkdown(v,text,range){
+      if(plain||disabled||readOnly||ime||v.composing||!text||text.length<2||!/[\r\n*_~|#>+\[<&-]|^\d+\./.test(text))return false;
+      const doc=imMarkdown.parse(text);
+      return hasFormatting(doc.content)&&insertMarkdown(v,text,range,doc);
+    }
     view=new EditorView({mount:dom},{state:newState(options.doc??parseValue(source)),attributes:attrs,editable:()=>!disabled&&!readOnly,
-      decorations:options.search?searchDecorations(options.search):options.capture?composerWrapping():undefined,
+      decorations:editorDecorations(options.search),
       preferSelectionExtent:()=>preferSelectionExtent,
       dispatchTransaction:transaction=>{
         const before=view.state.doc,result=view.state.applyTransaction(transaction);
@@ -240,11 +263,19 @@ const imRichField=(()=>{
       },
       transformPasted:imMarkdownTables.transformPasted,
       transformPastedHTML:imMarkdownTables.transformHTML,
-      handlePaste:(v,event)=>{
-        if(plain||disabled||readOnly||event.clipboardData?.getData('text/html'))return false;
-        const text=event.clipboardData?.getData('text/plain');if(!text)return false;
-        const doc=imMarkdown.parse(text),whole=v.state.selection.from<=TextSelection.atStart(v.state.doc).from&&v.state.selection.to>=TextSelection.atEnd(v.state.doc).to,tr=whole?v.state.tr.replaceWith(0,v.state.doc.content.size,doc.content):v.state.tr.replaceSelection(new imRichDeps.model.Slice(doc.content,0,0));if(whole)tr.setSelection(TextSelection.atEnd(tr.doc));if(tr.doc.eq(doc))tr.setMeta('im-paste-source',text.replace(/\r\n?/g,'\n'));v.dispatch(tr.scrollIntoView());return true;
+      handlePaste:(v,event,slice)=>{
+        if(plain||disabled||readOnly)return false;
+        const html=event.clipboardData?.getData('text/html');
+        const text=event.clipboardData?.getData('text/plain');
+        if(html){
+          // Native apps often attach HTML to raw Markdown. Respect real rich
+          // structure and the editor's own clipboard slices.
+          if(/\bdata-pm-slice\s*=/i.test(html)||hasFormatting(slice.content))return false;
+          return replaceWithMarkdown(v,text||slice.content.textBetween(0,slice.content.size,'\n','\n'),v.state.selection);
+        }
+        return !!text&&insertMarkdown(v,text,v.state.selection,imMarkdown.parse(text));
       },
+      handleTextInput:(v,from,to,text)=>replaceWithMarkdown(v,text,{from,to}),
       handleDOMEvents:{
         copy:copySelection,cut:copySelection,
         keydown:(v,event)=>{if(event.key==='Enter'){enterKeyActive=true;enterKeyHandled=false;enterModifiers={key:'Enter',shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey,repeat:event.repeat};}else{enterKeyActive=false;enterKeyHandled=false;}return false;},
@@ -253,6 +284,16 @@ const imRichField=(()=>{
         click:(v,event)=>{const spoiler=event.target.closest('.im-spoiler-edit');if(spoiler&&dom.contains(spoiler)&&v.state.selection.empty)keepSpoiler(spoiler);return false;},
         compositionstart:()=>{ime=true;enterKeyActive=false;enterKeyHandled=false;floating?.update();return false;},compositionend:()=>{ime=false;lastIME=performance.now();return false;},
         beforeinput:(v,event)=>{
+          if(event.cancelable&&!event.isComposing&&(event.inputType==='insertReplacementText'||
+            (event.inputType==='insertText'&&!v.state.selection.empty))){
+            const target=event.getTargetRanges?.()[0];
+            const range=target&&dom.contains(target.startContainer)&&dom.contains(target.endContainer)?{
+              from:v.posAtDOM(target.startContainer,target.startOffset),to:v.posAtDOM(target.endContainer,target.endOffset)
+            }:v.state.selection;
+            if(replaceWithMarkdown(v,event.data??event.dataTransfer?.getData('text/plain'),range)){
+              event.preventDefault();return true;
+            }
+          }
           if(!['insertParagraph','insertLineBreak'].includes(event.inputType)||event.isComposing||ime||view.composing||performance.now()-lastIME<40)return false;
           if(disabled||readOnly)return false;
           event.preventDefault();

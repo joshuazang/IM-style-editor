@@ -90,6 +90,7 @@ function closeModal(force = false) {
   cancelAnimationFrame(modalState?.caretFrame);
   if (modalState?.revealCaret) document.removeEventListener('selectionchange', modalState.revealCaret);
   cancelAnimationFrame(modalState?.bodyFrame);
+  cancelAnimationFrame(modalState?.wordCountFrame);
   clearCardMotion(modalState);
   if (modalState?.transitionSource) modalState.transitionSource.style.removeProperty('visibility');
   $('modal-content').inert = false;
@@ -196,6 +197,11 @@ function detailTimestamp(value) {
   return `${year}-${month}-${day} ${hour}:${minute} ${dayPeriod}`;
 }
 
+function cardWordCount(title, doc) {
+  const count = imMarkdown.wordCount(title) + imMarkdown.documentWordCount(doc);
+  return `${count.toLocaleString()} ${count === 1 ? 'word' : 'words'}`;
+}
+
 function refreshEditorMetadata() {
   const d = modalState,
     s = active;
@@ -234,6 +240,8 @@ function refreshEditorMetadata() {
     }
   }
   if (message.edited && !lastEdited) add('edited', 'card-edited');
+  if (d.meta.childNodes.length) d.meta.append(el('span', 'metadata-separator', ' · '));
+  d.meta.append(d.wordCount);
   renderEditorTags(d);
 }
 
@@ -533,7 +541,8 @@ function editorDialog(id = null) {
     d.scheduleSave();
   };
   d.meta = el('div', 'card-detail-meta');
-  d.meta.setAttribute('aria-label', 'Card timestamp and statuses');
+  d.meta.setAttribute('aria-label', 'Card timestamp, word count, and statuses');
+  d.wordCount = el('span', 'card-word-count', cardWordCount(currentTitle, fullBody));
   scroller.append(d.meta);
   const footer = el('div', 'card-detail-tools');
   const palette = button('Background options', 'palette', event => colorMenu(id, event));
@@ -624,6 +633,12 @@ function editorDialog(id = null) {
         title.style.height = title.scrollHeight + 'px';
       }
     }
+    if (!d.wordCountFrame) d.wordCountFrame = requestAnimationFrame(() => {
+      d.wordCountFrame = 0;
+      if (modalState !== d) return;
+      const label = cardWordCount(d.titleValue, bodyEditor.view.state.doc);
+      if (d.wordCount.textContent !== label) d.wordCount.textContent = label;
+    });
     d.scheduleSave();
   };
   title.addEventListener('input', change);
@@ -866,13 +881,16 @@ function readCard(id) {
     quote.textContent = imMarkdown.snippet(message.replyTo) || 'Quoted message';
     d.root.append(quote);
   }
-  const body = el('div', 'reader-body im-rich-display');
+  const body = el('div', 'reader-body im-rich-display'), doc = imMarkdown.message(message).doc;
   const spoilerReveals = cardSpoilerReveals(id, message.text);
-  imMarkdown.render(body, imMarkdown.message(message).doc, undefined, {spoilerReveals, search});
+  imMarkdown.render(body, doc, undefined, {spoilerReveals, search});
   d.rememberSpoilers = () => rememberCardSpoilers(id, message.text, spoilerReveals);
   const title = el('h3', 'reader-title');
   imAppendSearchText(title, parts.title, imSearchSpans(parts.title, search));
-  d.root.append(title, body, el('p', 'reader-meta', metaText(message)));
+  const meta = el('div', 'reader-meta card-detail-meta'), details = metaText(message);
+  if (details) meta.append(el('span', '', details), el('span', 'metadata-separator', ' · '));
+  meta.append(el('span', 'card-word-count', cardWordCount(parts.title, doc)));
+  d.root.append(title, body, meta);
   const tags = el('div', 'reader-tags');
   for (const tag of message.reactions) tags.append(el('span', 'card-tag', tag));
   d.root.append(tags);

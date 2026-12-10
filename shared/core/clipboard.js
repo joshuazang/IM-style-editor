@@ -18,6 +18,29 @@ function imLegacyCopy(text) {
 async function imWriteClipboard(text) {
   try{await navigator.clipboard.writeText(text);return true}catch{return imLegacyCopy(text)}
 }
+function imCopyRecordText(records,withTimestamps=false) {
+  return records.map(({text,createdAt})=>{
+    if(!withTimestamps||!createdAt||!Number.isFinite(Date.parse(createdAt)))return text;
+    return new Date(createdAt).toISOString()+'\n'+text;
+  }).join('\n\n');
+}
+
+function imCopyChoices(choose,cancel) {
+  const options=document.createElement('div');
+  options.className='ui-copy-choices';
+  for(const [label,action] of [
+    ['Copy original text',()=>choose(false)],
+    ['Copy with timestamps',()=>choose(true)],
+    ['Cancel',cancel]
+  ]){
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=label;
+    button.addEventListener('click',action);
+    options.append(button);
+  }
+  return options;
+}
 /* Run synchronously from the explicit confirmation click. The official sandbox
  * can deny navigator.clipboard even when gesture-driven compatibility copy works.
  * Override the copy event so the clipboard receives empty text, not a placeholder.
